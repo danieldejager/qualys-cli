@@ -4,14 +4,14 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Design phase. Nothing is built yet.
+Early build. Only `qualys configure` (settings, credentials and a connection test) is implemented. No QID lookup, host or CVE views exist yet.
 
 ## Design decisions so far
 
 - Command shape: `qualys --list --qid 6600963`
-- Works on Ubuntu and macOS.
+- Works on Ubuntu, macOS and Windows x64 (x86_64-pc-windows-msvc).
 - Endpoints and API settings are fully configurable: config file, then environment variable overrides, then command line flags (lowest to highest precedence).
-- Secrets are stored properly in the OS keychain (macOS Keychain, Linux Secret Service/libsecret), with an environment variable fallback for headless use. Secrets are never stored in the config file or the repo, and never logged.
+- Secrets are stored properly in the OS keychain (macOS Keychain, Linux Secret Service/libsecret, Windows Credential Manager), with an environment variable fallback for headless use. Secrets are never stored in the config file or the repo, and never logged.
 - Highly configurable: colours/theme, columns, banner on/off, plain output mode for piping, export to CSV.
 - Retro DOS blue theme with double-line borders and a banner built from the logo.
 - One screen interactive view, plus a `--plain` mode.
@@ -22,5 +22,91 @@ All hosts and CVEs shown in the mockups under `docs/design/` are example data on
 
 - Data source: Qualys API vs CSV exports.
 - Qualys platform/region URL.
-- Language choice: Rust with ratatui is the leading option (same style as McParser).
+- Language: Rust (chosen). ratatui is the leading option for the screen view.
 - Licence: undecided.
+
+## Build and configure
+
+Requires a Rust toolchain (stable). On Linux, Secret Service support needs the D-Bus development files (`sudo apt install libdbus-1-dev pkg-config` on Ubuntu).
+
+```
+cargo build --release
+./target/release/qualys configure
+```
+
+`qualys configure` asks for, showing current values as defaults on a re-run:
+
+- API URL (default `https://qualysapi.qualys.com`, must be https, trailing slash removed)
+- Username
+- Password (hidden input, shown as `(stored)` when one already exists; press Enter to keep it)
+- Request timeout in seconds (default 60)
+- Verify TLS certificates (default yes)
+- Proxy URL (optional, http or https proxy)
+
+It then runs a connection test and only saves if the test passes. If the test fails, the reason is printed, nothing is stored and the exit code is non-zero.
+
+Authentication is HTTP Basic only for now. Gateway (JWT) authentication is planned for a later change.
+
+### Connection test
+
+One read-only request that cannot modify anything:
+
+```
+POST {url}/api/2.0/fo/knowledge_base/vuln/
+Content-Type: application/x-www-form-urlencoded
+X-Requested-With: qualys-cli
+User-Agent: qualys-cli/<version>
+
+action=list&ids=1
+```
+
+HTTP 200 is success. 401 means authentication failed, 403 means the account is authorised but forbidden (check API access on the account), 429 means a rate or concurrency limit was hit. Other statuses, network and TLS errors are reported with a clear message. Redirects are not followed. The response body is not parsed yet.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--profile NAME` | Profile to configure (default `QUALYS_PROFILE` or `default`) |
+| `--url URL` | API base URL (https only) |
+| `--username NAME` | API username |
+| `--password-stdin` | Read the password from the first line of stdin |
+| `--timeout SECONDS` | Request timeout |
+| `--no-verify-tls` | Do not verify TLS certificates (not recommended) |
+| `--proxy URL` | HTTP or HTTPS proxy |
+| `--no-test` | Skip the connection test |
+| `--show` | Print the non-secret settings; the password is shown only as `(stored)` or `(not stored)` |
+| `--delete` | Remove the profile from the config file and its password from the secret store |
+
+There is deliberately no flag that takes the password as an argument. Passing any of `--url`, `--username` or `--password-stdin`, or running without a terminal, switches to non-interactive mode. In that mode the password comes from `--password-stdin`, else `QUALYS_PASSWORD`, else the stored one.
+
+Example: `printf '%s\n' "$PW" | qualys configure --url https://qualysapi.qualys.com --username alice --password-stdin`
+
+### Environment variables
+
+Precedence, lowest to highest: config file, environment variables, command line flags.
+
+| Variable | Meaning |
+| --- | --- |
+| `QUALYS_URL` | API base URL |
+| `QUALYS_USERNAME` | Username |
+| `QUALYS_PASSWORD` | Password (used when no password is stored; never written anywhere by configure) |
+| `QUALYS_PROFILE` | Profile name |
+| `QUALYS_TIMEOUT` | Timeout in seconds |
+| `QUALYS_VERIFY_TLS` | `true`/`false` (also `yes`/`no`, `1`/`0`) |
+| `QUALYS_PROXY` | Proxy URL (empty clears a proxy from the file) |
+
+### Where things are stored
+
+Non-secret settings go to `config.toml` in the platform config directory (file mode 0600 on Linux and macOS):
+
+- Linux: `~/.config/qualys-cli/config.toml` (or `$XDG_CONFIG_HOME/qualys-cli/config.toml`)
+- macOS: `~/Library/Application Support/qualys-cli/config.toml`
+- Windows: `%APPDATA%\qualys-cli\config\config.toml`
+
+The password is stored only in the OS secret store, service `qualys-cli`, account = profile name:
+
+- macOS: macOS Keychain
+- Linux: Secret Service (GNOME Keyring, KWallet and similar, over D-Bus)
+- Windows: Windows Credential Manager
+
+If no secret store is available (for example headless Linux), the password is not written to any file. `configure` says so, still saves the non-secret settings, and you supply the password with `QUALYS_PASSWORD`. The password is never written to the config file, never accepted on the command line, and never printed or logged, including in error messages.

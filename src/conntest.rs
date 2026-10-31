@@ -1,0 +1,259 @@
+//! Connection test: one read-only call to the Qualys knowledge base.
+//!
+//! POST {url}/api/2.0/fo/knowledge_base/vuln/ with body action=list&ids=1.
+//! The Authorization header and password are never logged or printed.
+
+use crate::config::Settings;
+use std::time::Duration;
+
+pub const KB_PATH: &str = "/api/2.0/fo/knowledge_base/vuln/";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TestError {
+    AuthFailed,
+    Forbidden,
+    RateLimited,
+    UnexpectedStatus(u16),
+    Network(String),
+}
+
+impl std::fmt::Display for TestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TestError::AuthFailed => write!(
+                f,
+                "authentication failed (HTTP 401): check the username and password"
+            ),
+            TestError::Forbidden => write!(
+                f,
+                "authorised but forbidden (HTTP 403): check API access on the account"
+            ),
+            TestError::RateLimited => write!(
+                f,
+                "rate or concurrency limit reached (HTTP 429): wait and try again"
+            ),
+            TestError::UnexpectedStatus(s) => write!(f, "unexpected HTTP status {s} from the API"),
+            TestError::Network(m) => write!(f, "could not reach the API: {m}"),
+        }
+    }
+}
+
+/// Map an HTTP status to the test outcome.
+pub fn map_status(status: u16) -> Result<(), TestError> {
+    match status {
+        200 => Ok(()),
+        401 => Err(TestError::AuthFailed),
+        403 => Err(TestError::Forbidden),
+        429 => Err(TestError::RateLimited),
+        s => Err(TestError::UnexpectedStatus(s)),
+    }
+}
+
+/// Signature of the connection tester, so callers can inject a fake.
+pub type Tester = dyn Fn(&Settings, &str, &str) -> Result<(), TestError>;
+
+/// Real tester against `settings.url` (which config validation keeps https).
+pub fn test_connection(s: &Settings, username: &str, password: &str) -> Result<(), TestError> {
+    request(&s.url, s, username, password)
+}
+
+/// Performs the request against `base_url`. Separate from [`test_connection`]
+/// so tests can point it at a local plain-http mock server.
+pub fn request(
+    base_url: &str,
+    s: &Settings,
+    username: &str,
+    password: &str,
+) -> Result<(), TestError> {
+    let scrub = |m: String| scrub_secret(&m, password);
+    let tls = ureq::tls::TlsConfig::builder()
+        .disable_verification(!s.verify_tls)
+        .build();
+    let mut cfg = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(s.timeout_secs)))
+        .user_agent(concat!("qualys-cli/", env!("CARGO_PKG_VERSION")))
+        .tls_config(tls);
+    if let Some(p) = &s.proxy {
+        let proxy = ureq::Proxy::new(p)
+            .map_err(|e| TestError::Network(scrub(format!("invalid proxy: {e}"))))?;
+        cfg = cfg.proxy(Some(proxy));
+    }
+    let agent: ureq::Agent = cfg.build().into();
+    let url = format!("{}{}", base_url.trim_end_matches('/'), KB_PATH);
+    let auth = format!(
+        "Basic {}",
+        base64(format!("{username}:{password}").as_bytes())
+    );
+    let resp = agent
+        .post(&url)
+        .header("Authorization", &auth)
+        .header("X-Requested-With", "qualys-cli")
+        .send_form([("action", "list"), ("ids", "1")])
+        .map_err(|e| TestError::Network(scrub(e.to_string())))?;
+    map_status(resp.status().as_u16())
+}
+
+/// Belt and braces: remove the password from any text before display.
+pub fn scrub_secret(text: &str, secret: &str) -> String {
+    if secret.is_empty() {
+        text.to_string()
+    } else {
+        text.replace(secret, "[redacted]")
+    }
+}
+
+fn base64(input: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub mod mock {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+
+    /// Tiny one-shot HTTP server on 127.0.0.1. Returns base URL and a
+    /// receiver for the raw request text.
+    pub fn serve_once(status: u16) -> (String, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+                head.push_str(&line);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; len];
+            reader.read_exact(&mut body).unwrap();
+            head.push_str(&String::from_utf8_lossy(&body));
+            let mut stream = stream;
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+            );
+            let _ = stream.write_all(reply.as_bytes());
+            let _ = tx.send(head);
+        });
+        (format!("http://{addr}"), rx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PW: &str = "Zebra-Quokka-7731-NotARealPassword";
+
+    fn settings() -> Settings {
+        Settings {
+            profile: "default".into(),
+            url: "https://unused.invalid".into(),
+            username: Some("alice".into()),
+            timeout_secs: 5,
+            verify_tls: true,
+            proxy: None,
+        }
+    }
+
+    #[test]
+    fn base64_known_values() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(
+            base64(b"Aladdin:open sesame"),
+            "QWxhZGRpbjpvcGVuIHNlc2FtZQ=="
+        );
+    }
+
+    #[test]
+    fn status_mapping_against_mock_server() {
+        let cases = [
+            (200, Ok(())),
+            (401, Err(TestError::AuthFailed)),
+            (403, Err(TestError::Forbidden)),
+            (429, Err(TestError::RateLimited)),
+            (500, Err(TestError::UnexpectedStatus(500))),
+        ];
+        for (status, want) in cases {
+            let (base, rx) = mock::serve_once(status);
+            let got = request(&base, &settings(), "alice", PW);
+            assert_eq!(got, want, "status {status}");
+            if let Err(e) = &got {
+                assert!(!e.to_string().contains(PW));
+            }
+            let req = rx.recv().unwrap();
+            assert!(
+                req.starts_with("POST /api/2.0/fo/knowledge_base/vuln/ HTTP/1.1"),
+                "{req}"
+            );
+            let lower = req.to_ascii_lowercase();
+            assert!(lower.contains("x-requested-with: qualys-cli"));
+            assert!(lower.contains(&format!(
+                "user-agent: qualys-cli/{}",
+                env!("CARGO_PKG_VERSION")
+            )));
+            assert!(lower.contains("authorization: basic "));
+            assert!(req.ends_with("action=list&ids=1"), "{req}");
+            // Password travels only base64 encoded in the header, never plain.
+            assert!(!req.contains(PW));
+        }
+    }
+
+    #[test]
+    fn network_error_has_no_password() {
+        // Bind then drop to get a closed local port.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let err = request(
+            &format!("http://127.0.0.1:{port}"),
+            &settings(),
+            "alice",
+            PW,
+        )
+        .unwrap_err();
+        assert!(matches!(err, TestError::Network(_)));
+        assert!(!err.to_string().contains(PW));
+        assert!(!format!("{err:?}").contains(PW));
+    }
+
+    #[test]
+    fn scrub_removes_secret() {
+        assert_eq!(scrub_secret(&format!("x {PW} y"), PW), "x [redacted] y");
+    }
+}

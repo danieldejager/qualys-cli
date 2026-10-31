@@ -27,3 +27,4 @@ config.local.*
 *.key
 *.p12
 *.pem
+
