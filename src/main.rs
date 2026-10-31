@@ -7,12 +7,17 @@ mod hosts;
 mod kb;
 mod secrets;
 
-use clap::{Args as ClapArgs, Parser, Subcommand};
+use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "qualys", version, about = "Terminal tool for Qualys")]
+#[command(
+    name = "qualys",
+    version,
+    about = "Terminal tool for Qualys",
+    after_long_help = TOP_EXAMPLES
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -21,12 +26,83 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Set up API settings and credentials, test the connection, then save
+    #[command(after_long_help = CONFIGURE_EXAMPLES)]
     Configure(ConfigureCmd),
     /// Look up QIDs in the Qualys Knowledge Base (plain text)
+    #[command(after_long_help = KB_EXAMPLES)]
     Kb(KbCmd),
     /// List hosts with a detection for QIDs (Host List Detection, plain text)
+    #[command(after_long_help = HOSTS_EXAMPLES)]
     Hosts(HostsCmd),
 }
+
+const TOP_EXAMPLES: &str = "\
+Examples:
+  # Set up the default profile (prompts, tests the connection, then saves)
+  qualys configure
+
+  # Look up a QID in the Knowledge Base
+  qualys kb --qid 6600963
+
+  # List hosts with an open detection for that QID
+  qualys hosts --qid 6600963
+
+  # Help for any command, either form
+  qualys help hosts
+  qualys hosts help";
+
+const CONFIGURE_EXAMPLES: &str = "\
+Examples:
+  # Interactive setup: prompts for URL, username, password (hidden),
+  # timeout, TLS and proxy, tests the connection, saves only on success
+  qualys configure
+
+  # Non-interactive setup, password read from stdin (never as an argument)
+  printf '%s\\n' \"$QUALYS_PASSWORD\" | qualys configure --url https://qualysapi.qualys.com --username myuser --password-stdin
+
+  # A second profile for another platform, behind a proxy
+  qualys configure --profile eu --url https://qualysapi.qualys.eu --proxy http://proxy.example:3128
+
+  # Show the saved settings (password only as (stored) or (not stored))
+  qualys configure --show
+  qualys configure --profile eu --show
+
+  # Remove a profile and its stored password
+  qualys configure --profile eu --delete";
+
+const KB_EXAMPLES: &str = "\
+Examples:
+  # One QID
+  qualys kb --qid 6600963
+
+  # Several QIDs, comma separated or repeated (at most 100 per call)
+  qualys kb --qid 6600963,38170
+  qualys kb --qid 6600963 --qid 38170
+
+  # Same lookup with the explicit --list form
+  qualys kb --list --qid 6600963
+
+  # Another profile, raw XML response
+  qualys kb --profile eu --qid 6600963 --raw";
+
+const HOSTS_EXAMPLES: &str = "\
+Examples:
+  # Hosts with a New, Active or Re-Opened detection for one QID
+  qualys hosts --qid 6600963
+
+  # Several QIDs, comma separated or repeated (at most 100 per call)
+  qualys hosts --qid 6600963,38170
+  qualys hosts --qid 6600963 --qid 38170
+
+  # Only fixed detections, 500 hosts per page
+  qualys hosts --qid 6600963 --status Fixed --limit 500
+
+  # Restrict to an IP range or to host IDs
+  qualys hosts --qid 6600963 --ips 192.0.2.1-192.0.2.9
+  qualys hosts --qid 6600963 --ids 12345,12350-12360
+
+  # Another profile, raw XML of every page
+  qualys hosts --profile eu --qid 6600963 --raw";
 
 #[derive(ClapArgs)]
 struct HostsCmd {
@@ -103,7 +179,43 @@ struct ConfigureCmd {
     delete: bool,
 }
 
+/// If the arguments are `<cmd> [<sub>...] help [...]`, return the path of
+/// the command whose help was asked for. This lets `qualys hosts help` work
+/// for commands without subcommands, ahead of required flags like --qid.
+fn help_request(args: &[String]) -> Option<Vec<String>> {
+    let mut cmd = Cli::command();
+    let mut path = Vec::new();
+    for a in args.iter().skip(1) {
+        if a == "help" {
+            return if path.is_empty() { None } else { Some(path) };
+        }
+        let sub = cmd.find_subcommand(a)?.clone();
+        path.push(sub.get_name().to_string());
+        cmd = sub;
+    }
+    None
+}
+
+/// Print the long help (same as --help) for the command at `path`.
+fn print_help_for(path: &[String]) {
+    let mut cmd = Cli::command();
+    cmd.build();
+    for name in path {
+        cmd = cmd
+            .find_subcommand(name)
+            .expect("path comes from help_request")
+            .clone();
+    }
+    cmd = cmd.bin_name(format!("qualys {}", path.join(" ")));
+    let _ = cmd.print_long_help();
+}
+
 fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().collect();
+    if let Some(path) = help_request(&argv) {
+        print_help_for(&path);
+        return ExitCode::SUCCESS;
+    }
     let cli = Cli::parse();
     let c = match cli.command {
         Command::Configure(c) => c,
@@ -228,5 +340,86 @@ fn run_hosts(h: HostsCmd) -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every command, at every depth, must carry an Examples section in its
+    /// long help. Add `after_long_help` with examples to any new command.
+    #[test]
+    fn every_command_has_examples() {
+        fn walk(cmd: &mut clap::Command, path: &str, missing: &mut Vec<String>) {
+            let help = cmd.render_long_help().to_string();
+            if !help.contains("Examples:") || !help.contains("  qualys ") {
+                missing.push(path.to_string());
+            }
+            for sub in cmd.get_subcommands_mut() {
+                if sub.get_name() == "help" {
+                    continue;
+                }
+                let p = format!("{path} {}", sub.get_name());
+                walk(sub, &p, missing);
+            }
+        }
+        let mut cmd = Cli::command();
+        cmd.build();
+        let mut missing = Vec::new();
+        walk(&mut cmd, "qualys", &mut missing);
+        assert!(missing.is_empty(), "commands without examples: {missing:?}");
+    }
+
+    #[test]
+    fn help_request_paths() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            help_request(&v(&["qualys", "hosts", "help"])),
+            Some(v(&["hosts"]))
+        );
+        assert_eq!(
+            help_request(&v(&["qualys", "kb", "help", "x"])),
+            Some(v(&["kb"]))
+        );
+        assert_eq!(help_request(&v(&["qualys", "help"])), None);
+        assert_eq!(
+            help_request(&v(&["qualys", "hosts", "--qid", "help"])),
+            None
+        );
+        assert_eq!(help_request(&v(&["qualys", "nope", "help"])), None);
+    }
+
+    /// Every example line must parse with the real CLI definition, so
+    /// examples cannot drift from the options that exist.
+    #[test]
+    fn every_example_parses() {
+        for ex in [
+            TOP_EXAMPLES,
+            CONFIGURE_EXAMPLES,
+            KB_EXAMPLES,
+            HOSTS_EXAMPLES,
+        ] {
+            for line in ex.lines().map(str::trim) {
+                let cmd = line.rsplit("| ").next().unwrap_or(line);
+                if !cmd.starts_with("qualys ") {
+                    continue;
+                }
+                let argv: Vec<&str> = cmd.split_whitespace().collect();
+                if help_request(&argv.iter().map(|s| s.to_string()).collect::<Vec<_>>()).is_some() {
+                    continue;
+                }
+                match Cli::try_parse_from(&argv) {
+                    Ok(_) => {}
+                    Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => {}
+                    Err(e) => panic!("example does not parse: {cmd}\n{e}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clap_definition_is_valid() {
+        Cli::command().debug_assert();
     }
 }
