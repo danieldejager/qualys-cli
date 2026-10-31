@@ -65,6 +65,29 @@ pub fn request(
     username: &str,
     password: &str,
 ) -> Result<(), TestError> {
+    let (status, _body) = post_form(
+        base_url,
+        s,
+        username,
+        password,
+        &[("action", "list"), ("ids", "1")],
+    )?;
+    map_status(status)
+}
+
+/// Largest response body read, in bytes (details=All for many QIDs is big).
+pub const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Shared client: POST a form to the KB endpoint under `base_url` with Basic
+/// auth and X-Requested-With, no redirects followed, rustls. Returns the
+/// status and body text. Errors are scrubbed of the password.
+pub fn post_form(
+    base_url: &str,
+    s: &Settings,
+    username: &str,
+    password: &str,
+    form: &[(&str, &str)],
+) -> Result<(u16, String), TestError> {
     let scrub = |m: String| scrub_secret(&m, password);
     let tls = ureq::tls::TlsConfig::builder()
         .disable_verification(!s.verify_tls)
@@ -86,13 +109,20 @@ pub fn request(
         "Basic {}",
         base64(format!("{username}:{password}").as_bytes())
     );
-    let resp = agent
+    let mut resp = agent
         .post(&url)
         .header("Authorization", &auth)
         .header("X-Requested-With", "qualys-cli")
-        .send_form([("action", "list"), ("ids", "1")])
+        .send_form(form.iter().copied())
         .map_err(|e| TestError::Network(scrub(e.to_string())))?;
-    map_status(resp.status().as_u16())
+    let status = resp.status().as_u16();
+    let body = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_BODY_BYTES)
+        .read_to_string()
+        .unwrap_or_default();
+    Ok((status, scrub(body)))
 }
 
 /// Belt and braces: remove the password from any text before display.
@@ -104,7 +134,7 @@ pub fn scrub_secret(text: &str, secret: &str) -> String {
     }
 }
 
-fn base64(input: &[u8]) -> String {
+pub fn base64(input: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
@@ -135,6 +165,12 @@ pub mod mock {
     /// Tiny one-shot HTTP server on 127.0.0.1. Returns base URL and a
     /// receiver for the raw request text.
     pub fn serve_once(status: u16) -> (String, mpsc::Receiver<String>) {
+        serve_with(status, "ok")
+    }
+
+    /// Like [`serve_once`] but replies with `body`.
+    pub fn serve_with(status: u16, body: &str) -> (String, mpsc::Receiver<String>) {
+        let reply_body = body.to_string();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
@@ -161,7 +197,8 @@ pub mod mock {
             head.push_str(&String::from_utf8_lossy(&body));
             let mut stream = stream;
             let reply = format!(
-                "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
+                reply_body.len()
             );
             let _ = stream.write_all(reply.as_bytes());
             let _ = tx.send(head);

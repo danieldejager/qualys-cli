@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SYNTHETIC FIXTURE: API error. Shape unconfirmed. -->
+<SIMPLE_RETURN>
+  <RESPONSE>
+    <DATETIME>2026-01-01T00:00:00Z</DATETIME>
+    <CODE>1905</CODE>
+    <TEXT>Synthetic error: parameter ids has invalid value</TEXT>
+  </RESPONSE>
+</SIMPLE_RETURN>

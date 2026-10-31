@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Early build. Only `qualys configure` (settings, credentials and a connection test) is implemented. No QID lookup, host or CVE views exist yet.
+Early build. `qualys configure` (settings, credentials and a connection test) and `qualys kb` (plain text Knowledge Base lookup by QID) are implemented. No host view, DOS styling or banner yet.
 
 ## Design decisions so far
 
@@ -110,3 +110,32 @@ The password is stored only in the OS secret store, service `qualys-cli`, accoun
 - Windows: Windows Credential Manager
 
 If no secret store is available (for example headless Linux), the password is not written to any file. `configure` says so, still saves the non-secret settings, and you supply the password with `QUALYS_PASSWORD`. The password is never written to the config file, never accepted on the command line, and never printed or logged, including in error messages.
+
+## Look up QIDs: `qualys kb`
+
+```
+qualys kb --qid 6600963
+qualys kb --list --qid 6600963        # same thing; --list is optional
+qualys kb --qid 6600963,38170 --qid 105
+qualys kb --qid 6600963 --raw         # print the raw XML response
+```
+
+Uses the profile (`--profile NAME`, else `QUALYS_PROFILE`, else `default`) and the password from `QUALYS_PASSWORD` or the OS secret store, as saved by `qualys configure`.
+
+Request, with the same client as the connection test (https only, HTTP Basic auth, `X-Requested-With: qualys-cli`, no redirects followed):
+
+```
+POST {url}/api/2.0/fo/knowledge_base/vuln/
+
+action=list&details=All&ids=<comma separated QIDs>
+```
+
+- QIDs must be whole numbers; they are checked before any request is made. Duplicates are removed.
+- At most 100 QIDs per call (`details=All` responses are large). Split bigger lists into several calls.
+- Output is plain text per QID: QID, title, severity, type, category, published and last modified dates, patchable, PCI flag, CVEs (one per line with URL), diagnosis, consequence and solution (HTML tags stripped). Missing fields are shown blank.
+- A requested QID that is not in the response is reported as not found and the exit code is non-zero (found QIDs are still printed).
+- A Qualys `SIMPLE_RETURN` error response is shown as its code and text, exit code non-zero.
+- 401, 403, 429 and other statuses give the same clear messages as `configure`. Response bodies of failed requests are never printed. The password and Authorization header are never printed.
+- `--raw` prints the XML body as received (password scrubbed just in case). No files are written.
+
+Note: the XML element names the parser expects (`*VULN_LIST_OUTPUT/RESPONSE/VULN_LIST/VULN` with `QID`, `TITLE`, `SEVERITY_LEVEL`, `CVE_LIST/CVE/ID` and so on, errors as `SIMPLE_RETURN/RESPONSE/CODE` and `TEXT`) are based on general Qualys knowledge and are unconfirmed until a real response has been seen. Tests use synthetic fixtures in `src/testdata/`. If a field shows blank unexpectedly, run with `--raw` to check the real element names.

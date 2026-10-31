@@ -1,8 +1,9 @@
-//! qualys: terminal tool for Qualys. Only `qualys configure` exists so far.
+//! qualys: terminal tool for Qualys: `qualys configure` and `qualys kb`.
 
 mod config;
 mod configure;
 mod conntest;
+mod kb;
 mod secrets;
 
 use clap::{Args as ClapArgs, Parser, Subcommand};
@@ -20,6 +21,24 @@ struct Cli {
 enum Command {
     /// Set up API settings and credentials, test the connection, then save
     Configure(ConfigureCmd),
+    /// Look up QIDs in the Qualys Knowledge Base (plain text)
+    Kb(KbCmd),
+}
+
+#[derive(ClapArgs)]
+struct KbCmd {
+    /// List the given QIDs (optional; same as without it)
+    #[arg(long)]
+    list: bool,
+    /// QID or comma separated QIDs (repeatable, at most 100 per call)
+    #[arg(long, value_name = "QID[,QID...]", required = true)]
+    qid: Vec<String>,
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// Print the raw XML response instead of the parsed view
+    #[arg(long)]
+    raw: bool,
 }
 
 #[derive(ClapArgs)]
@@ -58,7 +77,10 @@ struct ConfigureCmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let Command::Configure(c) = cli.command;
+    let c = match cli.command {
+        Command::Configure(c) => c,
+        Command::Kb(k) => return run_kb(k),
+    };
     let any_value_flag = c.url.is_some() || c.username.is_some() || c.password_stdin;
     let interactive = io::stdin().is_terminal() && !any_value_flag;
     let args = configure::Args {
@@ -97,6 +119,42 @@ fn main() -> ExitCode {
         interactive,
     };
     match configure::run(&args, &mut ctx) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_kb(k: KbCmd) -> ExitCode {
+    let _ = k.list; // accepted for `qualys kb --list --qid N`; same behaviour
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let fetch = |s: &config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, f)
+    };
+    let mut ctx = kb::Ctx {
+        config_path,
+        env: &env,
+        store: &store,
+        fetch: &fetch,
+        out: &mut out,
+    };
+    let args = kb::Args {
+        profile: k.profile,
+        qids: k.qid,
+        raw: k.raw,
+    };
+    match kb::run(&args, &mut ctx) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
