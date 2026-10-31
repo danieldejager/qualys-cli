@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SYNTHETIC FIXTURE: first page of a truncated result. Invented values only.
+     WARNING shape UNCONFIRMED. -->
+<HOST_LIST_VM_DETECTION_OUTPUT>
+  <RESPONSE>
+    <HOST_LIST>
+      <HOST>
+        <ID>2001</ID>
+        <IP>192.0.2.20</IP>
+        <DNS>page1.example.invalid</DNS>
+        <DETECTION_LIST><DETECTION><QID>900001</QID><STATUS>Active</STATUS></DETECTION></DETECTION_LIST>
+      </HOST>
+    </HOST_LIST>
+    <WARNING>
+      <CODE>1980</CODE>
+      <TEXT>1 record limit exceeded. Use URL to get next batch of results.</TEXT>
+      <URL><![CDATA[NEXT_URL]]></URL>
+    </WARNING>
+  </RESPONSE>
+</HOST_LIST_VM_DETECTION_OUTPUT>

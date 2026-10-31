@@ -102,7 +102,7 @@ pub enum Parsed {
     ApiError { code: String, text: String },
 }
 
-fn child_text(n: roxmltree::Node, name: &str) -> String {
+pub fn child_text(n: roxmltree::Node, name: &str) -> String {
     n.children()
         .find(|c| c.has_tag_name(name))
         .map(|c| {
@@ -231,20 +231,25 @@ pub fn render(v: &Vuln) -> String {
     s
 }
 
-pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
-    // Validate before anything else, so bad input never causes a request.
-    let qids = parse_qids(&args.qids)?;
-    let profile = config::resolve_profile(args.profile.as_deref(), ctx.env);
-    let file = config::load(&ctx.config_path)?;
-    let settings = config::resolve(&profile, &file, ctx.env, &Overrides::default())?;
+/// Resolve settings, username and password the same way for every API
+/// command: QUALYS_PASSWORD first, then the secret store.
+pub fn credentials(
+    profile_flag: Option<&str>,
+    config_path: &std::path::Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    store: &dyn SecretStore,
+) -> Result<(Settings, String, String), String> {
+    let profile = config::resolve_profile(profile_flag, env);
+    let file = config::load(config_path)?;
+    let settings = config::resolve(&profile, &file, env, &Overrides::default())?;
     let username = settings
         .username
         .clone()
         .filter(|u| !u.is_empty())
         .ok_or_else(|| format!("no username for profile '{profile}': run qualys configure"))?;
-    let password = match (ctx.env)("QUALYS_PASSWORD").filter(|p| !p.is_empty()) {
+    let password = match env("QUALYS_PASSWORD").filter(|p| !p.is_empty()) {
         Some(p) => p,
-        None => match ctx.store.get(&profile) {
+        None => match store.get(&profile) {
             Ok(Some(p)) if !p.is_empty() => p,
             Ok(_) => {
                 return Err(format!(
@@ -258,6 +263,18 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
             }
         },
     };
+    Ok((settings, username, password))
+}
+
+pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
+    // Validate before anything else, so bad input never causes a request.
+    let qids = parse_qids(&args.qids)?;
+    let (settings, username, password) = credentials(
+        args.profile.as_deref(),
+        &ctx.config_path,
+        ctx.env,
+        ctx.store,
+    )?;
     let scrub = |m: String| scrub_secret(&m, &password);
     let ids = qids
         .iter()

@@ -1,8 +1,9 @@
-//! qualys: terminal tool for Qualys: `qualys configure` and `qualys kb`.
+//! qualys: terminal tool for Qualys: `qualys configure`, `qualys kb` and `qualys hosts`.
 
 mod config;
 mod configure;
 mod conntest;
+mod hosts;
 mod kb;
 mod secrets;
 
@@ -23,6 +24,33 @@ enum Command {
     Configure(ConfigureCmd),
     /// Look up QIDs in the Qualys Knowledge Base (plain text)
     Kb(KbCmd),
+    /// List hosts with a detection for QIDs (Host List Detection, plain text)
+    Hosts(HostsCmd),
+}
+
+#[derive(ClapArgs)]
+struct HostsCmd {
+    /// QID or comma separated QIDs (repeatable, at most 100 per call)
+    #[arg(long, value_name = "QID[,QID...]", required = true)]
+    qid: Vec<String>,
+    /// Detection status list: New, Active, Re-Opened, Fixed (default New,Active,Re-Opened)
+    #[arg(long, value_name = "STATUS[,STATUS...]")]
+    status: Option<String>,
+    /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
+    #[arg(long)]
+    limit: Option<u32>,
+    /// Restrict to these IPs or ranges, for example 192.0.2.1-192.0.2.9
+    #[arg(long)]
+    ips: Option<String>,
+    /// Restrict to these host IDs (comma list or ranges)
+    #[arg(long)]
+    ids: Option<String>,
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// Print the raw XML of every page instead of the parsed view
+    #[arg(long)]
+    raw: bool,
 }
 
 #[derive(ClapArgs)]
@@ -80,6 +108,7 @@ fn main() -> ExitCode {
     let c = match cli.command {
         Command::Configure(c) => c,
         Command::Kb(k) => return run_kb(k),
+        Command::Hosts(h) => return run_hosts(h),
     };
     let any_value_flag = c.url.is_some() || c.username.is_some() || c.password_stdin;
     let interactive = io::stdin().is_terminal() && !any_value_flag;
@@ -155,6 +184,45 @@ fn run_kb(k: KbCmd) -> ExitCode {
         raw: k.raw,
     };
     match kb::run(&args, &mut ctx) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_hosts(h: HostsCmd) -> ExitCode {
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let fetch = |s: &config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form_to(&s.url, conntest::DETECTION_PATH, s, u, p, f)
+    };
+    let mut ctx = kb::Ctx {
+        config_path,
+        env: &env,
+        store: &store,
+        fetch: &fetch,
+        out: &mut out,
+    };
+    let args = hosts::Args {
+        profile: h.profile,
+        qids: h.qid,
+        status: h.status,
+        limit: h.limit,
+        ips: h.ips,
+        ids: h.ids,
+        raw: h.raw,
+    };
+    match hosts::run(&args, &mut ctx) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

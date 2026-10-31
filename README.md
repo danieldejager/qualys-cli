@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Early build. `qualys configure` (settings, credentials and a connection test) and `qualys kb` (plain text Knowledge Base lookup by QID) are implemented. No host view, DOS styling or banner yet.
+Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) and `qualys hosts` (plain text list of hosts with a detection for a QID) are implemented. No DOS styling or banner yet.
 
 ## Design decisions so far
 
@@ -139,3 +139,32 @@ action=list&details=All&ids=<comma separated QIDs>
 - `--raw` prints the XML body as received (password scrubbed just in case). No files are written.
 
 Note: the XML element names the parser expects (`*VULN_LIST_OUTPUT/RESPONSE/VULN_LIST/VULN` with `QID`, `TITLE`, `SEVERITY_LEVEL`, `CVE_LIST/CVE/ID` and so on, errors as `SIMPLE_RETURN/RESPONSE/CODE` and `TEXT`) are based on general Qualys knowledge and are unconfirmed until a real response has been seen. Tests use synthetic fixtures in `src/testdata/`. If a field shows blank unexpectedly, run with `--raw` to check the real element names.
+
+## Find hosts with a QID: `qualys hosts`
+
+```
+qualys hosts --qid 6600963
+qualys hosts --qid 6600963 --status Fixed
+qualys hosts --qid 6600963 --status New,Active,Re-Opened,Fixed
+qualys hosts --qid 6600963 --limit 200          # hosts per page
+qualys hosts --qid 6600963 --ips 192.0.2.1-192.0.2.50
+qualys hosts --qid 6600963 --ids 1001,1002
+qualys hosts --qid 6600963 --raw                # raw XML of every page, labelled
+```
+
+Same profile, password, client and headers as `qualys kb`. Request:
+
+```
+POST {url}/api/2.0/fo/asset/host/vm/detection/
+
+action=list&qids=<QIDs>&status=<statuses>&truncation_limit=<limit>[&ips=...][&ids=...][&id_min=...]
+```
+
+- QIDs: same validation and cap as `kb` (numbers above 0, duplicates removed, at most 100 per call).
+- `--status`: any of New, Active, Re-Opened, Fixed (case insensitive). Default New,Active,Re-Opened.
+- `--limit`: `truncation_limit`, 1 to 10000, default 1000.
+- Output per host: IP, name (DNS, else NetBIOS), OS, host ID, last scan, and for each queried QID the status, severity, type, first found, last found and times found. Then a count line. No hosts gives a clear message and exit 0.
+- Pagination: a truncated response carries a WARNING with a next-batch URL. The URL is only accepted if it is https on the same host as the configured API URL (otherwise the command stops with an error and sends nothing further). The next page is then requested as the same POST plus `id_min` (taken from the URL, else last host ID + 1). At most 100 pages and 10000 hosts per run; beyond that a TRUNCATED notice is printed.
+- API errors, 401, 403, 429 and 5xx behave like `kb`. No files are written.
+
+Note: host data is sensitive. The element names parsed (`HOST_LIST_VM_DETECTION_OUTPUT/RESPONSE/HOST_LIST/HOST`, `DETECTION_LIST/DETECTION`, `WARNING/URL`) are unconfirmed; tests use SYNTHETIC fixtures with invented values (192.0.2.x, example.invalid).

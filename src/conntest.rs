@@ -7,6 +7,8 @@ use crate::config::Settings;
 use std::time::Duration;
 
 pub const KB_PATH: &str = "/api/2.0/fo/knowledge_base/vuln/";
+/// Host List Detection endpoint used by `qualys hosts`.
+pub const DETECTION_PATH: &str = "/api/2.0/fo/asset/host/vm/detection/";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum TestError {
@@ -88,6 +90,18 @@ pub fn post_form(
     password: &str,
     form: &[(&str, &str)],
 ) -> Result<(u16, String), TestError> {
+    post_form_to(base_url, KB_PATH, s, username, password, form)
+}
+
+/// Same as [`post_form`] but to `path` under `base_url`.
+pub fn post_form_to(
+    base_url: &str,
+    path: &str,
+    s: &Settings,
+    username: &str,
+    password: &str,
+    form: &[(&str, &str)],
+) -> Result<(u16, String), TestError> {
     let scrub = |m: String| scrub_secret(&m, password);
     let tls = ureq::tls::TlsConfig::builder()
         .disable_verification(!s.verify_tls)
@@ -104,7 +118,7 @@ pub fn post_form(
         cfg = cfg.proxy(Some(proxy));
     }
     let agent: ureq::Agent = cfg.build().into();
-    let url = format!("{}{}", base_url.trim_end_matches('/'), KB_PATH);
+    let url = format!("{}{}", base_url.trim_end_matches('/'), path);
     let auth = format!(
         "Basic {}",
         base64(format!("{username}:{password}").as_bytes())
@@ -170,38 +184,47 @@ pub mod mock {
 
     /// Like [`serve_once`] but replies with `body`.
     pub fn serve_with(status: u16, body: &str) -> (String, mpsc::Receiver<String>) {
-        let reply_body = body.to_string();
+        serve_seq(vec![(status, body.to_string())])
+    }
+
+    /// Serves one connection per entry in `replies`, in order. Each raw
+    /// request is sent on the receiver.
+    pub fn serve_seq(replies: Vec<(u16, String)>) -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut head = String::new();
-            let mut len = 0usize;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap() == 0 {
-                    break;
+            for (status, reply_body) in replies {
+                let Ok((stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                let mut len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                    head.push_str(&line);
+                    if line == "\r\n" {
+                        break;
+                    }
                 }
-                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    len = v.trim().parse().unwrap_or(0);
-                }
-                head.push_str(&line);
-                if line == "\r\n" {
-                    break;
-                }
+                let mut body = vec![0u8; len];
+                reader.read_exact(&mut body).unwrap();
+                head.push_str(&String::from_utf8_lossy(&body));
+                let mut stream = stream;
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
+                    reply_body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = tx.send(head);
             }
-            let mut body = vec![0u8; len];
-            reader.read_exact(&mut body).unwrap();
-            head.push_str(&String::from_utf8_lossy(&body));
-            let mut stream = stream;
-            let reply = format!(
-                "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
-                reply_body.len()
-            );
-            let _ = stream.write_all(reply.as_bytes());
-            let _ = tx.send(head);
         });
         (format!("http://{addr}"), rx)
     }

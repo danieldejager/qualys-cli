@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SYNTHETIC FIXTURE: invented values only (RFC 5737 addresses, .invalid names).
+     Element names come from general Qualys knowledge and are UNCONFIRMED. -->
+<HOST_LIST_VM_DETECTION_OUTPUT>
+  <RESPONSE>
+    <DATETIME>2026-01-01T00:00:00Z</DATETIME>
+    <HOST_LIST>
+      <HOST>
+        <ID>1001</ID>
+        <IP>192.0.2.10</IP>
+        <TRACKING_METHOD>IP</TRACKING_METHOD>
+        <OS><![CDATA[Synthetic OS 1.0]]></OS>
+        <DNS><![CDATA[host-a.example.invalid]]></DNS>
+        <NETBIOS><![CDATA[HOSTA]]></NETBIOS>
+        <LAST_SCAN_DATETIME>2026-01-02T00:00:00Z</LAST_SCAN_DATETIME>
+        <UNKNOWN_FIELD>ignored</UNKNOWN_FIELD>
+        <DETECTION_LIST>
+          <DETECTION>
+            <QID>900001</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2025-12-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-01-02T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>5</TIMES_FOUND>
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+      <HOST>
+        <ID>1002</ID>
+        <IP>192.0.2.11</IP>
+        <NETBIOS><![CDATA[HOSTB]]></NETBIOS>
+        <DETECTION_LIST>
+          <DETECTION>
+            <QID>900001</QID>
+            <STATUS>New</STATUS>
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+    </HOST_LIST>
+  </RESPONSE>
+</HOST_LIST_VM_DETECTION_OUTPUT>
