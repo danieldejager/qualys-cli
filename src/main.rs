@@ -1,8 +1,10 @@
-//! qualys: terminal tool for Qualys: `qualys configure`, `qualys kb` and `qualys hosts`.
+//! qualys: terminal tool for Qualys: `qualys configure`, `qualys kb`, `qualys hosts`
+//! and `qualys gui`.
 
 mod config;
 mod configure;
 mod conntest;
+mod gui;
 mod hosts;
 mod kb;
 mod secrets;
@@ -34,6 +36,9 @@ enum Command {
     /// List hosts with a detection for QIDs (Host List Detection, plain text)
     #[command(after_long_help = HOSTS_EXAMPLES)]
     Hosts(HostsCmd),
+    /// Full-screen lookup by QID or CVE: details, affected hosts, CSV export
+    #[command(after_long_help = GUI_EXAMPLES)]
+    Gui(GuiCmd),
 }
 
 const TOP_EXAMPLES: &str = "\
@@ -46,6 +51,9 @@ Examples:
 
   # List hosts with an open detection for that QID
   qualys hosts --qid 6600963
+
+  # Full-screen lookup by QID or CVE
+  qualys gui
 
   # Help for any command, either form
   qualys help hosts
@@ -103,6 +111,29 @@ Examples:
 
   # Another profile, raw XML of every page
   qualys hosts --profile eu --qid 6600963 --raw";
+
+const GUI_EXAMPLES: &str = "\
+Examples:
+  # Open the screen, type a QID or a CVE id and press Enter
+  qualys gui
+
+  # Use another profile
+  qualys gui --profile eu
+
+  # Same layout without colours (any non-empty NO_COLOR)
+  NO_COLOR=1 qualys gui
+
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
+/ or S new search; E export the hosts to qid-<QID>-hosts.csv in the
+current directory (never overwrites, adds -1, -2 ...); Q quits.
+Needs an interactive terminal of at least 80x24.";
+
+#[derive(ClapArgs)]
+struct GuiCmd {
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+}
 
 #[derive(ClapArgs)]
 struct HostsCmd {
@@ -221,6 +252,7 @@ fn main() -> ExitCode {
         Command::Configure(c) => c,
         Command::Kb(k) => return run_kb(k),
         Command::Hosts(h) => return run_hosts(h),
+        Command::Gui(g) => return run_gui(g),
     };
     let any_value_flag = c.url.is_some() || c.username.is_some() || c.password_stdin;
     let interactive = io::stdin().is_terminal() && !any_value_flag;
@@ -296,6 +328,16 @@ fn run_kb(k: KbCmd) -> ExitCode {
         raw: k.raw,
     };
     match kb::run(&args, &mut ctx) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_gui(g: GuiCmd) -> ExitCode {
+    match gui::run(&gui::Args { profile: g.profile }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -382,6 +424,10 @@ mod tests {
             help_request(&v(&["qualys", "kb", "help", "x"])),
             Some(v(&["kb"]))
         );
+        assert_eq!(
+            help_request(&v(&["qualys", "gui", "help"])),
+            Some(v(&["gui"]))
+        );
         assert_eq!(help_request(&v(&["qualys", "help"])), None);
         assert_eq!(
             help_request(&v(&["qualys", "hosts", "--qid", "help"])),
@@ -399,6 +445,7 @@ mod tests {
             CONFIGURE_EXAMPLES,
             KB_EXAMPLES,
             HOSTS_EXAMPLES,
+            GUI_EXAMPLES,
         ] {
             for line in ex.lines().map(str::trim) {
                 let cmd = line.rsplit("| ").next().unwrap_or(line);

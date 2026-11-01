@@ -26,7 +26,7 @@ fn assert_full_help(args: &[&str]) {
     );
 }
 
-const SUBCOMMANDS: &[&str] = &["configure", "kb", "hosts"];
+const SUBCOMMANDS: &[&str] = &["configure", "kb", "hosts", "gui"];
 
 #[test]
 fn top_level_help_forms() {
@@ -61,4 +61,14 @@ fn unknown_argument_still_errors() {
     assert_eq!(o.status.code(), Some(2));
     let o = qualys(&["kb"]);
     assert_eq!(o.status.code(), Some(2), "missing --qid must still error");
+}
+
+#[test]
+fn gui_without_a_terminal_errors_cleanly() {
+    // Under the test harness stdout is a pipe, never a TTY.
+    let o = qualys(&["gui"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty(), "no screen output when not a TTY");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("needs an interactive terminal"), "{err}");
 }
