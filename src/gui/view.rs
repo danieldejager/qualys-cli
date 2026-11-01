@@ -1,0 +1,754 @@
+//! Rendering for `qualys gui`: the DOS style screen from
+//! docs/design/dos-screen-mockup.txt (blue background, white double-line
+//! frame, cyan values, yellow bar on the selected row, key bar at the
+//! bottom). Draws straight into the ratatui buffer so the frame characters
+//! match the mockup exactly. Pure: state in, cells out.
+
+use super::state::{App, Screen, StatusKind};
+use crate::hosts::{name_of, Host};
+use crate::kb::Vuln;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::Frame;
+
+pub const MIN_W: u16 = 80;
+pub const MIN_H: u16 = 24;
+
+/// Colours, or a monochrome set with the same layout for NO_COLOR.
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    pub base: Style,
+    pub label: Style,
+    pub value: Style,
+    pub selected: Style,
+    pub key: Style,
+    pub error: Style,
+    pub loading: Style,
+}
+
+impl Theme {
+    pub fn color() -> Self {
+        let base = Style::new().fg(Color::White).bg(Color::Blue);
+        Theme {
+            base,
+            label: base.add_modifier(Modifier::BOLD),
+            value: base.fg(Color::Cyan),
+            selected: Style::new().fg(Color::Black).bg(Color::Yellow),
+            key: base.fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            error: base.fg(Color::LightRed).add_modifier(Modifier::BOLD),
+            loading: base.fg(Color::Yellow),
+        }
+    }
+
+    pub fn mono() -> Self {
+        let base = Style::new();
+        Theme {
+            base,
+            label: base.add_modifier(Modifier::BOLD),
+            value: base,
+            selected: base.add_modifier(Modifier::REVERSED),
+            key: base.add_modifier(Modifier::BOLD),
+            error: base.add_modifier(Modifier::BOLD),
+            loading: base,
+        }
+    }
+
+    /// NO_COLOR set to any non-empty value means monochrome (no-color.org).
+    pub fn from_env(no_color: Option<String>) -> Self {
+        match no_color {
+            Some(v) if !v.is_empty() => Theme::mono(),
+            _ => Theme::color(),
+        }
+    }
+}
+
+/// "v0.1" from the crate version.
+pub fn short_version() -> String {
+    let v = env!("CARGO_PKG_VERSION");
+    let mut it = v.split('.');
+    match (it.next(), it.next()) {
+        (Some(a), Some(b)) => format!("v{a}.{b}"),
+        _ => format!("v{v}"),
+    }
+}
+
+/// Severity as "n/5 LABEL". Labels follow the screen mockup (4 = HIGH);
+/// Qualys itself names 1 to 5 Minimal, Medium, Serious, Critical, Urgent.
+pub fn severity_label(sev: &str) -> String {
+    let label = match sev.trim() {
+        "1" => "MINIMAL",
+        "2" => "LOW",
+        "3" => "MEDIUM",
+        "4" => "HIGH",
+        "5" => "CRITICAL",
+        "" => return "unknown".into(),
+        other => return other.to_string(),
+    };
+    format!("{}/5 {label}", sev.trim())
+}
+
+fn severity_bar(sev: &str) -> String {
+    let n = sev.trim().parse::<usize>().unwrap_or(0).min(5);
+    format!("{}{}", "■".repeat(n), "□".repeat(5 - n))
+}
+
+/// 2026-01-02T03:04:05Z -> "2026-01-02 03:04" (UTC). Other text unchanged.
+pub fn short_time(t: &str) -> String {
+    let b = t.as_bytes();
+    if b.len() >= 16 && b[4] == b'-' && b[7] == b'-' && b[10] == b'T' && b[13] == b':' {
+        format!("{} {}", &t[..10], &t[11..16])
+    } else {
+        t.to_string()
+    }
+}
+
+fn yes_no(v: &str) -> &'static str {
+    match v.trim() {
+        "1" => "YES",
+        "0" => "NO",
+        _ => "-",
+    }
+}
+
+/// Write `s` at (x, y), cut to `max` cells. Control chars become spaces so
+/// response text can never move the cursor or change terminal state.
+fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, style: Style, max: u16) -> u16 {
+    let mut cx = x;
+    for ch in s.chars() {
+        if cx >= x + max {
+            break;
+        }
+        let ch = if ch.is_control() { ' ' } else { ch };
+        let mut tmp = [0u8; 4];
+        if let Some(cell) = buf.cell_mut((cx, y)) {
+            cell.set_symbol(ch.encode_utf8(&mut tmp)).set_style(style);
+        }
+        cx += 1;
+    }
+    cx
+}
+
+fn fill(buf: &mut Buffer, x: u16, y: u16, w: u16, style: Style) {
+    for cx in x..x + w {
+        if let Some(cell) = buf.cell_mut((cx, y)) {
+            cell.set_symbol(" ").set_style(style);
+        }
+    }
+}
+
+struct Canvas<'a> {
+    buf: &'a mut Buffer,
+    w: u16,
+    t: Theme,
+}
+
+impl Canvas<'_> {
+    fn hline(&mut self, y: u16, l: &str, m: &str, r: &str, joints: &[(u16, &str)]) {
+        let s = self.t.base;
+        put(self.buf, 0, y, l, s, 1);
+        for x in 1..self.w - 1 {
+            put(self.buf, x, y, m, s, 1);
+        }
+        for (x, j) in joints {
+            put(self.buf, *x, y, j, s, 1);
+        }
+        put(self.buf, self.w - 1, y, r, s, 1);
+    }
+
+    fn sides(&mut self, y: u16) {
+        put(self.buf, 0, y, "║", self.t.base, 1);
+        put(self.buf, self.w - 1, y, "║", self.t.base, 1);
+    }
+
+    /// One labelled line inside the frame: " LABEL   : value".
+    fn field(&mut self, y: u16, label: &str, value: &str) {
+        self.sides(y);
+        let x = put(self.buf, 2, y, &format!("{label:<9}: "), self.t.label, 11);
+        put(self.buf, x, y, value, self.t.value, self.w - 1 - x);
+    }
+
+    fn text(&mut self, y: u16, s: &str, style: Style) {
+        self.sides(y);
+        put(self.buf, 2, y, s, style, self.w - 3);
+    }
+}
+
+/// Column layout: widths, last column takes the rest. Returns the x of each
+/// column start and the separator positions.
+fn columns(w: u16, fixed: &[u16]) -> (Vec<(u16, u16)>, Vec<u16>) {
+    let inner = w - 2;
+    let n = fixed.len() as u16 + 1;
+    let used: u16 = fixed.iter().sum::<u16>() + (n - 1);
+    let mut cols = Vec::new();
+    let mut seps = Vec::new();
+    let mut x = 1;
+    for f in fixed {
+        cols.push((x, *f));
+        seps.push(x + f);
+        x += f + 1;
+    }
+    cols.push((x, inner.saturating_sub(used)));
+    (cols, seps)
+}
+
+/// Cut `s` to `max` chars, ending in ~ when something was cut.
+pub fn fit(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else if max == 0 {
+        String::new()
+    } else {
+        let mut t: String = s.chars().take(max - 1).collect();
+        t.push('~');
+        t
+    }
+}
+
+struct Table<'a> {
+    title: String,
+    headers: &'a [&'a str],
+    fixed: Vec<u16>,
+    rows: Vec<Vec<String>>,
+    sel: Option<usize>,
+}
+
+/// Draw rows 7..h-4: section title, header, rows with the selected one on
+/// the highlight bar. Returns the number of visible data rows.
+fn draw_table(c: &mut Canvas, h: u16, t: Table) -> usize {
+    let (cols, seps) = columns(c.w, &t.fixed);
+    let top: Vec<(u16, &str)> = seps.iter().map(|x| (*x, "┬")).collect();
+    let mid: Vec<(u16, &str)> = seps.iter().map(|x| (*x, "┼")).collect();
+    let bot: Vec<(u16, &str)> = seps.iter().map(|x| (*x, "╧")).collect();
+    c.hline(7, "╠", "═", "╣", &[]);
+    c.text(8, &t.title, c.t.label);
+    c.hline(9, "╟", "─", "╢", &top);
+    c.sides(10);
+    for (i, (x, w)) in cols.iter().enumerate() {
+        put(
+            c.buf,
+            x + 1,
+            10,
+            t.headers[i],
+            c.t.label,
+            w.saturating_sub(1),
+        );
+    }
+    for s in &seps {
+        put(c.buf, *s, 10, "│", c.t.base, 1);
+    }
+    c.hline(11, "╟", "─", "╢", &mid);
+    let first = 12;
+    let last = h - 5;
+    let visible = (last - first + 1) as usize;
+    let offset = match t.sel {
+        Some(s) if s >= visible => s + 1 - visible,
+        _ => 0,
+    };
+    for (i, y) in (first..=last).enumerate() {
+        c.sides(y);
+        let idx = offset + i;
+        let selected = t.sel == Some(idx) && idx < t.rows.len();
+        let style = if selected { c.t.selected } else { c.t.value };
+        if selected {
+            fill(c.buf, 1, y, c.w - 2, style);
+        }
+        if let Some(row) = t.rows.get(idx) {
+            for (j, (x, w)) in cols.iter().enumerate() {
+                let lead = if j == 0 && selected { "►" } else { " " };
+                let v = row.get(j).map(String::as_str).unwrap_or("");
+                // Keep one blank before the separator; mark cut text with ~.
+                let cell = format!("{lead}{}", fit(v, w.saturating_sub(2) as usize));
+                put(c.buf, *x, y, &cell, style, *w);
+            }
+        }
+        let sep_style = if selected { c.t.selected } else { c.t.base };
+        for s in &seps {
+            put(c.buf, *s, y, "│", sep_style, 1);
+        }
+    }
+    c.hline(h - 4, "╠", "═", "╣", &bot);
+    visible
+}
+
+fn vuln_panel(c: &mut Canvas, v: &Vuln) {
+    c.field(3, "QID", &v.qid);
+    c.field(4, "TITLE", &v.title);
+    let sev = format!(
+        "{}  {:<14}  PATCHABLE: {}",
+        severity_bar(&v.severity),
+        severity_label(&v.severity),
+        yes_no(&v.patchable)
+    );
+    c.field(5, "SEVERITY", &sev);
+    let cves: Vec<&str> = v.cves.iter().map(|c| c.id.as_str()).collect();
+    let room = (c.w - 14) as usize;
+    let mut line = String::new();
+    for (i, id) in cves.iter().enumerate() {
+        let more = format!("  +{} more", cves.len() - i);
+        let add = if line.is_empty() {
+            id.to_string()
+        } else {
+            format!("  {id}")
+        };
+        let tail = if i + 1 < cves.len() { more.len() } else { 0 };
+        if line.chars().count() + add.chars().count() + tail > room {
+            line.push_str(&more);
+            break;
+        }
+        line.push_str(&add);
+    }
+    if cves.is_empty() {
+        line.push_str("none listed");
+    }
+    c.field(6, "CVE", &line);
+}
+
+fn host_count(app: &App) -> String {
+    let n = app.hosts.len();
+    match &app.truncated {
+        Some(_) => format!("{n} of more than {n}, truncated"),
+        None => format!("{n} of {n}"),
+    }
+}
+
+fn key_bar(screen: Screen) -> &'static [(&'static str, &'static str)] {
+    match screen {
+        Screen::Search => &[("ENTER", "Search"), ("ESC", "Back"), ("Q", "Quit")],
+        Screen::Pick => &[
+            ("UP/DOWN", "Move"),
+            ("ENTER", "Select QID"),
+            ("ESC", "Back"),
+            ("/", "Search"),
+            ("Q", "Quit"),
+        ],
+        Screen::Detail => &[
+            ("UP/DOWN", "Move"),
+            ("ENTER", "Host detail"),
+            ("E", "Export CSV"),
+            ("/", "Search"),
+            ("Q", "Quit"),
+        ],
+        Screen::HostDetail => &[
+            ("UP/DOWN", "Host"),
+            ("ESC", "Back"),
+            ("E", "Export CSV"),
+            ("/", "Search"),
+            ("Q", "Quit"),
+        ],
+    }
+}
+
+/// Draw the whole screen. Updates `app.page_rows` for PageUp/PageDown.
+pub fn draw(f: &mut Frame, app: &mut App, theme: Theme) {
+    let area = f.area();
+    render(f.buffer_mut(), area, app, theme);
+}
+
+pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme) {
+    for y in area.top()..area.bottom() {
+        fill(buf, area.left(), y, area.width, t.base);
+    }
+    let (w, h) = (area.width, area.height);
+    if w < MIN_W || h < MIN_H {
+        let lines = [
+            format!("Terminal too small: need at least {MIN_W}x{MIN_H}, now {w}x{h}."),
+            "Resize the window, or press Q to quit.".to_string(),
+        ];
+        for (i, l) in lines.iter().enumerate() {
+            if (i as u16) < h {
+                put(buf, 0, i as u16, l, t.error, w);
+            }
+        }
+        return;
+    }
+    let mut c = Canvas { buf, w, t };
+    c.hline(0, "╔", "═", "╗", &[]);
+    c.sides(1);
+    let left = format!("▓▓ QUALYS-CLI {}", short_version());
+    put(c.buf, 2, 1, &left, t.label, w - 3);
+    let right = match app.screen {
+        Screen::Search => "SEARCH",
+        Screen::Pick => "CVE LOOKUP",
+        Screen::Detail => "QID LOOKUP",
+        Screen::HostDetail => "HOST DETAIL",
+    };
+    put(
+        c.buf,
+        w - 2 - right.chars().count() as u16,
+        1,
+        right,
+        t.label,
+        20,
+    );
+    c.hline(2, "╠", "═", "╣", &[]);
+
+    match app.screen {
+        Screen::Search => {
+            c.sides(3);
+            let x = put(c.buf, 2, 3, "SEARCH   : ", t.label, 11);
+            let x = put(c.buf, x, 3, &app.input, t.value, w - 3 - x);
+            put(c.buf, x, 3, "█", t.value, 1);
+            c.text(4, "", t.base);
+            c.text(5, "Type a QID (digits only) or a CVE id", t.base);
+            c.text(6, "(CVE-YYYY-NNNN, any case), then press ENTER.", t.base);
+            for y in 7..h - 4 {
+                c.sides(y);
+            }
+            c.hline(7, "╠", "═", "╣", &[]);
+            c.hline(h - 4, "╠", "═", "╣", &[]);
+            app.page_rows = 1;
+        }
+        Screen::Pick => {
+            let cve = app.cve.clone().unwrap_or_default();
+            c.field(3, "CVE", &cve);
+            c.field(
+                4,
+                "QIDS",
+                &format!("{} matching in the Knowledge Base", app.picks.len()),
+            );
+            c.text(5, "", t.base);
+            c.text(
+                6,
+                "Pick a QID and press ENTER for its affected hosts.",
+                t.base,
+            );
+            let rows = app
+                .picks
+                .iter()
+                .map(|v| vec![v.qid.clone(), severity_label(&v.severity), v.title.clone()])
+                .collect();
+            let n = app.picks.len();
+            app.page_rows = draw_table(
+                &mut c,
+                h,
+                Table {
+                    title: format!("MATCHING QIDS ({} of {n})", (app.pick_sel + 1).min(n)),
+                    headers: &["QID", "SEVERITY", "TITLE"],
+                    fixed: vec![12, 14],
+                    rows,
+                    sel: Some(app.pick_sel),
+                },
+            );
+        }
+        Screen::Detail => {
+            if let Some(v) = app.vuln.clone() {
+                vuln_panel(&mut c, &v);
+            }
+            let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
+            let extra = w - MIN_W;
+            let rows = app
+                .hosts
+                .iter()
+                .map(|hst| {
+                    let last = hst
+                        .detections
+                        .iter()
+                        .find(|d| d.qid == qid)
+                        .map(|d| short_time(&d.last_found))
+                        .unwrap_or_default();
+                    vec![
+                        hst.ip.clone(),
+                        name_of(hst).to_string(),
+                        hst.os.clone(),
+                        last,
+                    ]
+                })
+                .collect();
+            app.page_rows = draw_table(
+                &mut c,
+                h,
+                Table {
+                    title: format!("AFFECTED HOSTS ({})", host_count(app)),
+                    headers: &["IP", "HOSTNAME", "OS", "LAST DETECTED (UTC)"],
+                    fixed: vec![18, 20 + extra / 2, 15 + extra - extra / 2],
+                    rows,
+                    sel: Some(app.sel),
+                },
+            );
+        }
+        Screen::HostDetail => {
+            let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
+            let hst: Host = app.selected_host().cloned().unwrap_or_default();
+            c.field(3, "IP", &format!("{}    HOST ID: {}", hst.ip, hst.id));
+            c.field(4, "HOSTNAME", name_of(&hst));
+            c.field(5, "OS", &hst.os);
+            c.field(6, "LAST SCAN", &short_time(&hst.last_scan));
+            let rows = hst
+                .detections
+                .iter()
+                .filter(|d| d.qid == qid)
+                .map(|d| {
+                    vec![
+                        d.status.clone(),
+                        d.dtype.clone(),
+                        match d.severity.trim() {
+                            "" => String::new(),
+                            n => format!("{n}/5"),
+                        },
+                        short_time(&d.first_found),
+                        short_time(&d.last_found),
+                        d.times_found.clone(),
+                    ]
+                })
+                .collect();
+            let n = app.hosts.len();
+            draw_table(
+                &mut c,
+                h,
+                Table {
+                    title: format!(
+                        "DETECTIONS OF QID {qid} (host {} of {n}, times in UTC)",
+                        (app.sel + 1).min(n)
+                    ),
+                    headers: &[
+                        "STATUS",
+                        "TYPE",
+                        "SEV",
+                        "FIRST FOUND",
+                        "LAST FOUND",
+                        "TIMES",
+                    ],
+                    fixed: vec![11, 11, 6, 18, 18],
+                    rows,
+                    sel: None,
+                },
+            );
+        }
+    }
+
+    // Status line and key bar.
+    let status_style = match app.status_kind {
+        StatusKind::Info => t.value,
+        StatusKind::Loading => t.loading,
+        StatusKind::Error => t.error,
+    };
+    let status = match app.status_kind {
+        StatusKind::Loading => format!("LOADING: {}  (ESC cancels)", app.status),
+        StatusKind::Error => format!("ERROR: {}", app.status),
+        StatusKind::Info => app.status.clone(),
+    };
+    c.text(h - 3, &status, status_style);
+    c.sides(h - 2);
+    let mut x = 2;
+    for (k, label) in key_bar(app.screen) {
+        x = put(c.buf, x, h - 2, k, t.key, w - 1 - x);
+        x = put(c.buf, x, h - 2, &format!(" {label}   "), t.base, w - 1 - x);
+    }
+    c.hline(h - 1, "╚", "═", "╝", &[]);
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::gui::state::Loaded;
+    use crate::hosts::{self, Parsed as HParsed};
+    use crate::kb::{self, Parsed};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    const KB: &str = include_str!("../testdata/kb_vuln_list_synthetic.xml");
+    const HOSTS: &str = include_str!("../testdata/hosts_gui_synthetic.xml");
+
+    /// An App showing QID 900001 with hosts from the synthetic fixtures.
+    pub fn fixture_app() -> App {
+        let Ok(Parsed::Vulns(v)) = kb::parse(KB) else {
+            panic!()
+        };
+        let Ok(HParsed::Page { hosts, .. }) = hosts::parse(HOSTS) else {
+            panic!()
+        };
+        let mut a = App::new();
+        // Drive through the public state machine, as the run loop does.
+        for ch in "900001".chars() {
+            a.on_key(ratatui::crossterm::event::KeyEvent::from(
+                ratatui::crossterm::event::KeyCode::Char(ch),
+            ));
+        }
+        let crate::gui::state::Action::Fetch { id, .. } = a.on_key(
+            ratatui::crossterm::event::KeyEvent::from(ratatui::crossterm::event::KeyCode::Enter),
+        ) else {
+            panic!()
+        };
+        a.on_loaded(
+            id,
+            Ok(Loaded::Qid {
+                vuln: Box::new(v[0].clone()),
+                hosts,
+                truncated: None,
+            }),
+        );
+        a
+    }
+
+    pub fn render_to(app: &mut App, w: u16, h: u16, t: Theme) -> Buffer {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| draw(f, app, t)).unwrap();
+        term.backend().buffer().clone()
+    }
+
+    pub fn row_text(b: &Buffer, y: u16) -> String {
+        (0..b.area.width)
+            .map(|x| b[(x, y)].symbol().to_string())
+            .collect()
+    }
+
+    fn all_text(b: &Buffer) -> String {
+        (0..b.area.height)
+            .map(|y| row_text(b, y))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn detail_screen_layout() {
+        let mut app = fixture_app();
+        app.sel = 1;
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        let text = all_text(&b);
+        assert!(row_text(&b, 0).starts_with("╔═"));
+        let title = row_text(&b, 1);
+        assert!(title.contains("QUALYS-CLI v0.1"), "{title}");
+        assert!(title.trim_end().ends_with("QID LOOKUP ║"), "{title}");
+        assert!(text.contains("QID      : 900001"));
+        assert!(text.contains("TITLE    : Synthetic Example Remote Code Execution"));
+        assert!(text.contains("4/5 HIGH"));
+        assert!(text.contains("CVE-2099-0001  CVE-2099-0002"));
+        assert!(text.contains("AFFECTED HOSTS (3 of 3)"));
+        let header = row_text(&b, 10);
+        for col in ["IP", "HOSTNAME", "OS", "LAST DETECTED"] {
+            assert!(header.contains(col), "{header}");
+        }
+        assert!(row_text(&b, 12).contains("192.0.2.10"));
+        assert!(row_text(&b, 12).contains("2026-01-02 00:00"));
+        // Selected row: marker, highlight colours across the row.
+        let sel = row_text(&b, 13);
+        assert!(sel.starts_with("║►192.0.2.11"), "{sel}");
+        assert_eq!(b[(5, 13)].bg, Color::Yellow);
+        assert_eq!(b[(5, 13)].fg, Color::Black);
+        assert_eq!(b[(40, 13)].bg, Color::Yellow);
+        assert_eq!(b[(5, 12)].bg, Color::Blue);
+        assert_eq!(b[(5, 12)].fg, Color::Cyan);
+        assert_eq!(b[(0, 0)].fg, Color::White);
+        let keys = row_text(&b, 22);
+        assert!(keys.contains("UP/DOWN Move"), "{keys}");
+        assert!(keys.contains("ENTER Host detail"));
+        assert!(keys.contains("E Export CSV"));
+        assert!(keys.contains("Q Quit"));
+        assert!(row_text(&b, 23).starts_with("╚═"));
+        // Every row has the frame on both sides.
+        for y in 0..24 {
+            let r: Vec<char> = row_text(&b, y).chars().collect();
+            assert!("╔║╠╟╚".contains(r[0]), "row {y}");
+            assert!("╗║╣╢╝".contains(r[79]), "row {y}");
+        }
+    }
+
+    #[test]
+    fn no_color_keeps_layout() {
+        let mut app = fixture_app();
+        let colour = all_text(&render_to(&mut app, 80, 24, Theme::color()));
+        let b = render_to(&mut app, 80, 24, Theme::from_env(Some("1".into())));
+        assert_eq!(all_text(&b), colour);
+        assert_eq!(b[(5, 12)].bg, Color::Reset);
+        assert!(b[(5, 12)].modifier.contains(Modifier::REVERSED));
+        assert!(matches!(
+            Theme::from_env(Some(String::new())).base.bg,
+            Some(Color::Blue)
+        ));
+    }
+
+    #[test]
+    fn too_small_terminal_message() {
+        let mut app = fixture_app();
+        let b = render_to(&mut app, 60, 20, Theme::color());
+        assert!(row_text(&b, 0).contains("need at least 80x24, now 60x20"));
+        let b = render_to(&mut app, 10, 1, Theme::color());
+        assert_eq!(row_text(&b, 0), "Terminal t");
+    }
+
+    #[test]
+    fn larger_terminal_and_scrolling() {
+        let mut app = fixture_app();
+        let b = render_to(&mut app, 120, 40, Theme::color());
+        assert!(row_text(&b, 1).trim_end().ends_with("QID LOOKUP ║"));
+        assert_eq!(app.page_rows, 40 - 5 - 12 + 1);
+        // 80x24 shows 8 rows; select beyond and the row stays visible.
+        let many: Vec<Host> = (1..=20)
+            .map(|i| Host {
+                ip: format!("192.0.2.{i}"),
+                ..Default::default()
+            })
+            .collect();
+        app.hosts = many;
+        app.sel = 15;
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        assert_eq!(app.page_rows, 8);
+        assert!(row_text(&b, 19).starts_with("║►192.0.2.16 "));
+        assert!(all_text(&b).contains("AFFECTED HOSTS (20 of 20)"));
+    }
+
+    #[test]
+    fn search_pick_and_host_screens() {
+        let mut app = App::new();
+        for ch in "cve-2099".chars() {
+            app.on_key(ratatui::crossterm::event::KeyEvent::from(
+                ratatui::crossterm::event::KeyCode::Char(ch),
+            ));
+        }
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        assert!(all_text(&b).contains("SEARCH   : CVE-2099█"));
+        assert!(row_text(&b, 22).contains("ENTER Search"));
+
+        let mut app = fixture_app();
+        app.screen = Screen::HostDetail;
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        let text = all_text(&b);
+        assert!(text.contains("HOST DETAIL"));
+        assert!(text.contains("IP       : 192.0.2.10    HOST ID: 1001"));
+        assert!(text.contains("HOSTNAME : host-a.example.invalid"));
+        assert!(row_text(&b, 12).contains("Active"));
+        assert!(row_text(&b, 12).contains("2025-12-01 00:00"));
+        assert!(row_text(&b, 22).contains("ESC Back"));
+
+        let Ok(Parsed::Vulns(v)) = kb::parse(KB) else {
+            panic!()
+        };
+        let mut app = App::new();
+        app.screen = Screen::Pick;
+        app.cve = Some("CVE-2099-0001".into());
+        app.picks = v;
+        app.pick_sel = 1;
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        let text = all_text(&b);
+        assert!(text.contains("CVE LOOKUP"));
+        assert!(text.contains("MATCHING QIDS (2 of 2)"));
+        assert!(row_text(&b, 13).starts_with("║►900002"));
+        assert!(row_text(&b, 12).contains("4/5 HIGH"));
+    }
+
+    #[test]
+    fn status_line_kinds_and_control_chars() {
+        let mut app = fixture_app();
+        app.error("HTTP 401: authentication failed");
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        assert!(row_text(&b, 21).contains("ERROR: HTTP 401"));
+        assert_eq!(b[(3, 21)].fg, Color::LightRed);
+        app.hosts[0].os = "evil\x1b[2Jos".into();
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        assert!(!all_text(&b).contains('\x1b'));
+    }
+
+    #[test]
+    fn labels_and_times() {
+        assert_eq!(severity_label("4"), "4/5 HIGH");
+        assert_eq!(severity_label("5"), "5/5 CRITICAL");
+        assert_eq!(severity_label(""), "unknown");
+        assert_eq!(short_time("2026-10-30T22:14:05Z"), "2026-10-30 22:14");
+        assert_eq!(short_time("n/a"), "n/a");
+        assert_eq!(severity_bar("4"), "■■■■□");
+        assert_eq!(fit("host-a.example.invalid", 18), "host-a.example.in~");
+        assert_eq!(fit("short", 18), "short");
+        assert_eq!(short_version(), "v0.1");
+    }
+}
