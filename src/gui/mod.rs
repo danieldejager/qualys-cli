@@ -49,13 +49,7 @@ pub fn load(
 ) -> Result<Loaded, String> {
     match query {
         Query::Cve(cve) => {
-            let form = [
-                ("action", "list"),
-                ("details", "Basic"),
-                ("cve", cve.as_str()),
-            ];
-            let body = kb::post_checked(kb_fetch, settings, username, password, &form)?;
-            let vulns = kb::parse_vulns(&body, password)?;
+            let vulns = kb::cve_vulns(kb_fetch, settings, username, password, cve)?;
             Ok(Loaded::Cve {
                 cve: cve.clone(),
                 vulns,

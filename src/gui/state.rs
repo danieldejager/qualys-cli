@@ -34,23 +34,9 @@ pub fn parse_query(input: &str) -> Result<Query, String> {
         }
         return Ok(Query::Qid(n));
     }
-    let up = s.to_ascii_uppercase();
-    let mut parts = up.split('-');
-    let ok = parts.next() == Some("CVE")
-        && parts
-            .next()
-            .is_some_and(|y| y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit()))
-        && parts
-            .next()
-            .is_some_and(|n| (4..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
-        && parts.next().is_none();
-    if ok {
-        Ok(Query::Cve(up))
-    } else {
-        Err(format!(
-            "invalid search '{s}': use a QID (digits) or a CVE id (CVE-YYYY-NNNN)"
-        ))
-    }
+    crate::kb::parse_cve(s).map(Query::Cve).map_err(|_| {
+        format!("invalid search '{s}': use a QID (digits) or a CVE id (CVE-YYYY-NNNN)")
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
