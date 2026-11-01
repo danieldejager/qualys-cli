@@ -33,7 +33,7 @@ enum Command {
     /// Look up QIDs in the Qualys Knowledge Base (plain text)
     #[command(after_long_help = KB_EXAMPLES)]
     Kb(KbCmd),
-    /// List hosts with a detection for QIDs (Host List Detection, plain text)
+    /// List hosts with a detection for QIDs or CVEs (Host List Detection, plain text)
     #[command(after_long_help = HOSTS_EXAMPLES)]
     Hosts(HostsCmd),
     /// Full-screen lookup by QID or CVE: details, affected hosts, CSV export
@@ -51,6 +51,9 @@ Examples:
 
   # List hosts with an open detection for that QID
   qualys hosts --qid 6600963
+
+  # List hosts affected by a CVE (resolved to QIDs first)
+  qualys hosts --cve CVE-2024-12345
 
   # Full-screen lookup by QID or CVE
   qualys gui
@@ -109,8 +112,18 @@ Examples:
   qualys hosts --qid 6600963 --ips 192.0.2.1-192.0.2.9
   qualys hosts --qid 6600963 --ids 12345,12350-12360
 
+  # Hosts affected by a CVE: the CVE is resolved to its QIDs in the
+  # Knowledge Base first (printed to stderr), then listed as with --qid
+  qualys hosts --cve CVE-2024-12345
+
+  # Several CVEs, comma separated or repeated; QIDs are deduplicated
+  qualys hosts --cve CVE-2024-12345,CVE-2023-4567
+  qualys hosts --cve cve-2024-12345 --status Fixed --limit 500
+
   # Another profile, raw XML of every page
-  qualys hosts --profile eu --qid 6600963 --raw";
+  qualys hosts --profile eu --qid 6600963 --raw
+
+Exactly one of --qid or --cve is required.";
 
 const GUI_EXAMPLES: &str = "\
 Examples:
@@ -136,10 +149,15 @@ struct GuiCmd {
 }
 
 #[derive(ClapArgs)]
+#[command(group(clap::ArgGroup::new("target").required(true).args(["qid", "cve"])))]
 struct HostsCmd {
     /// QID or comma separated QIDs (repeatable, at most 100 per call)
-    #[arg(long, value_name = "QID[,QID...]", required = true)]
+    #[arg(long, value_name = "QID[,QID...]", conflicts_with = "cve")]
     qid: Vec<String>,
+    /// CVE id or comma separated CVE ids (repeatable), resolved to QIDs in
+    /// the Knowledge Base; the resolved QIDs must fit in one call (at most 100)
+    #[arg(long, value_name = "CVE[,CVE...]", conflicts_with = "qid")]
+    cve: Vec<String>,
     /// Detection status list: New, Active, Re-Opened, Fixed (default New,Active,Re-Opened)
     #[arg(long, value_name = "STATUS[,STATUS...]")]
     status: Option<String>,
@@ -370,13 +388,17 @@ fn run_hosts(h: HostsCmd) -> ExitCode {
     let args = hosts::Args {
         profile: h.profile,
         qids: h.qid,
+        cves: h.cve,
         status: h.status,
         limit: h.limit,
         ips: h.ips,
         ids: h.ids,
         raw: h.raw,
     };
-    match hosts::run(&args, &mut ctx) {
+    let kb_fetch = |s: &config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, f)
+    };
+    match hosts::run(&args, &mut ctx, &kb_fetch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

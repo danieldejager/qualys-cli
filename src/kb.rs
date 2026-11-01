@@ -283,6 +283,43 @@ pub fn post_checked(
     Ok(scrub(body))
 }
 
+/// Validate one CVE id: CVE-YYYY-NNNN with 4 to 12 digits in the last part,
+/// any case, normalised to upper case. Shared by `hosts --cve` and `gui`.
+pub fn parse_cve(input: &str) -> Result<String, String> {
+    let s = input.trim();
+    let up = s.to_ascii_uppercase();
+    let mut parts = up.split('-');
+    let ok = parts.next() == Some("CVE")
+        && parts
+            .next()
+            .is_some_and(|y| y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit()))
+        && parts
+            .next()
+            .is_some_and(|n| (4..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_none();
+    if ok {
+        Ok(up)
+    } else {
+        Err(format!(
+            "invalid CVE id '{s}': use CVE-YYYY-NNNN (4 or more digits in the last part)"
+        ))
+    }
+}
+
+/// Look up the QIDs matching one CVE: POST to the KB endpoint with
+/// action=list, details=Basic, cve=<CVE>. Shared by `hosts --cve` and `gui`.
+pub fn cve_vulns(
+    fetch: &Fetcher,
+    settings: &Settings,
+    username: &str,
+    password: &str,
+    cve: &str,
+) -> Result<Vec<Vuln>, String> {
+    let form = [("action", "list"), ("details", "Basic"), ("cve", cve)];
+    let body = post_checked(fetch, settings, username, password, &form)?;
+    parse_vulns(&body, password)
+}
+
 /// Parse a KB list body into vulnerabilities; a Qualys error becomes Err.
 pub fn parse_vulns(body: &str, password: &str) -> Result<Vec<Vuln>, String> {
     let scrub = |m: String| scrub_secret(&m, password);
