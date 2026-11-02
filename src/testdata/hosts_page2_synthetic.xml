@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SYNTHETIC FIXTURE: last page of a truncated result. Invented values only. -->
+<HOST_LIST_VM_DETECTION_OUTPUT>
+  <RESPONSE>
+    <HOST_LIST>
+      <HOST>
+        <ID>2005</ID>
+        <IP>192.0.2.21</IP>
+        <DNS>page2.example.invalid</DNS>
+        <DETECTION_LIST><DETECTION><QID>900001</QID><STATUS>New</STATUS></DETECTION></DETECTION_LIST>
+      </HOST>
+    </HOST_LIST>
+  </RESPONSE>
+</HOST_LIST_VM_DETECTION_OUTPUT>

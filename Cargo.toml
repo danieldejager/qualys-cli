@@ -1,0 +1,21 @@
+[package]
+name = "qualys"
+version = "0.1.0"
+edition = "2021"
+description = "Terminal tool for Qualys QID lookups"
+publish = false
+
+[dependencies]
+clap = { version = "4.6.7", features = ["derive"] }
+crossterm = "=0.29.0"
+directories = "6"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
+roxmltree = "0.21.2"
+rpassword = "7.5.4"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.1.8"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

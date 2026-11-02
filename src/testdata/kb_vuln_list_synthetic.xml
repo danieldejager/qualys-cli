@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  SYNTHETIC FIXTURE. Not a real Qualys response and not customer data.
+  Element names follow general Qualys KB API knowledge
+  (VULN_LIST_OUTPUT/RESPONSE/VULN_LIST/VULN) and are UNCONFIRMED until one
+  real response has been seen. All values are invented for tests.
+-->
+<!DOCTYPE KNOWLEDGE_BASE_VULN_LIST_OUTPUT SYSTEM "https://example.invalid/kb.dtd">
+<KNOWLEDGE_BASE_VULN_LIST_OUTPUT>
+  <RESPONSE>
+    <DATETIME>2026-01-01T00:00:00Z</DATETIME>
+    <VULN_LIST>
+      <VULN>
+        <QID>900001</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>4</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Synthetic Example Remote Code Execution]]></TITLE>
+        <CATEGORY>Synthetic Category</CATEGORY>
+        <PUBLISHED_DATETIME>2026-01-02T03:04:05Z</PUBLISHED_DATETIME>
+        <LAST_SERVICE_MODIFICATION_DATETIME>2026-02-03T04:05:06Z</LAST_SERVICE_MODIFICATION_DATETIME>
+        <PATCHABLE>1</PATCHABLE>
+        <UNKNOWN_FUTURE_ELEMENT>ignored</UNKNOWN_FUTURE_ELEMENT>
+        <CVE_LIST>
+          <CVE><ID><![CDATA[CVE-2099-0001]]></ID><URL><![CDATA[https://example.invalid/CVE-2099-0001]]></URL></CVE>
+          <CVE><ID><![CDATA[CVE-2099-0002]]></ID><URL><![CDATA[https://example.invalid/CVE-2099-0002]]></URL></CVE>
+        </CVE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic <b>diagnosis</b> text.]]></DIAGNOSIS>
+        <CONSEQUENCE><![CDATA[Synthetic consequence text.]]></CONSEQUENCE>
+        <SOLUTION><![CDATA[Synthetic solution text.]]></SOLUTION>
+        <PCI_FLAG>1</PCI_FLAG>
+      </VULN>
+      <VULN>
+        <QID>900002</QID>
+        <TITLE>Synthetic Entry With Missing Fields</TITLE>
+      </VULN>
+    </VULN_LIST>
+  </RESPONSE>
+</KNOWLEDGE_BASE_VULN_LIST_OUTPUT>

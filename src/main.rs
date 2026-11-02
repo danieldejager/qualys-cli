@@ -1,0 +1,472 @@
+//! qualys: terminal tool for Qualys: `qualys configure`, `qualys kb`, `qualys hosts`
+//! and `qualys gui`.
+
+mod config;
+mod configure;
+mod conntest;
+mod gui;
+mod hosts;
+mod kb;
+mod secrets;
+
+use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
+use std::io::{self, IsTerminal};
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(
+    name = "qualys",
+    version,
+    about = "Terminal tool for Qualys",
+    after_long_help = TOP_EXAMPLES
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Set up API settings and credentials, test the connection, then save
+    #[command(after_long_help = CONFIGURE_EXAMPLES)]
+    Configure(ConfigureCmd),
+    /// Look up QIDs in the Qualys Knowledge Base (plain text)
+    #[command(after_long_help = KB_EXAMPLES)]
+    Kb(KbCmd),
+    /// List hosts with a detection for QIDs (Host List Detection, plain text)
+    #[command(after_long_help = HOSTS_EXAMPLES)]
+    Hosts(HostsCmd),
+    /// Full-screen lookup by QID or CVE: details, affected hosts, CSV export
+    #[command(after_long_help = GUI_EXAMPLES)]
+    Gui(GuiCmd),
+}
+
+const TOP_EXAMPLES: &str = "\
+Examples:
+  # Set up the default profile (prompts, tests the connection, then saves)
+  qualys configure
+
+  # Look up a QID in the Knowledge Base
+  qualys kb --qid 6600963
+
+  # List hosts with an open detection for that QID
+  qualys hosts --qid 6600963
+
+  # Full-screen lookup by QID or CVE
+  qualys gui
+
+  # Help for any command, either form
+  qualys help hosts
+  qualys hosts help";
+
+const CONFIGURE_EXAMPLES: &str = "\
+Examples:
+  # Interactive setup: prompts for URL, username, password (hidden),
+  # timeout, TLS and proxy, tests the connection, saves only on success
+  qualys configure
+
+  # Non-interactive setup, password read from stdin (never as an argument)
+  printf '%s\\n' \"$QUALYS_PASSWORD\" | qualys configure --url https://qualysapi.qualys.com --username myuser --password-stdin
+
+  # A second profile for another platform, behind a proxy
+  qualys configure --profile eu --url https://qualysapi.qualys.eu --proxy http://proxy.example:3128
+
+  # Show the saved settings (password only as (stored) or (not stored))
+  qualys configure --show
+  qualys configure --profile eu --show
+
+  # Remove a profile and its stored password
+  qualys configure --profile eu --delete";
+
+const KB_EXAMPLES: &str = "\
+Examples:
+  # One QID
+  qualys kb --qid 6600963
+
+  # Several QIDs, comma separated or repeated (at most 100 per call)
+  qualys kb --qid 6600963,38170
+  qualys kb --qid 6600963 --qid 38170
+
+  # Same lookup with the explicit --list form
+  qualys kb --list --qid 6600963
+
+  # Another profile, raw XML response
+  qualys kb --profile eu --qid 6600963 --raw";
+
+const HOSTS_EXAMPLES: &str = "\
+Examples:
+  # Hosts with a New, Active or Re-Opened detection for one QID
+  qualys hosts --qid 6600963
+
+  # Several QIDs, comma separated or repeated (at most 100 per call)
+  qualys hosts --qid 6600963,38170
+  qualys hosts --qid 6600963 --qid 38170
+
+  # Only fixed detections, 500 hosts per page
+  qualys hosts --qid 6600963 --status Fixed --limit 500
+
+  # Restrict to an IP range or to host IDs
+  qualys hosts --qid 6600963 --ips 192.0.2.1-192.0.2.9
+  qualys hosts --qid 6600963 --ids 12345,12350-12360
+
+  # Another profile, raw XML of every page
+  qualys hosts --profile eu --qid 6600963 --raw";
+
+const GUI_EXAMPLES: &str = "\
+Examples:
+  # Open the screen, type a QID or a CVE id and press Enter
+  qualys gui
+
+  # Use another profile
+  qualys gui --profile eu
+
+  # Same layout without colours (any non-empty NO_COLOR)
+  NO_COLOR=1 qualys gui
+
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
+/ or S new search; E export the hosts to qid-<QID>-hosts.csv in the
+current directory (never overwrites, adds -1, -2 ...); Q quits.
+Needs an interactive terminal of at least 80x24.";
+
+#[derive(ClapArgs)]
+struct GuiCmd {
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+}
+
+#[derive(ClapArgs)]
+struct HostsCmd {
+    /// QID or comma separated QIDs (repeatable, at most 100 per call)
+    #[arg(long, value_name = "QID[,QID...]", required = true)]
+    qid: Vec<String>,
+    /// Detection status list: New, Active, Re-Opened, Fixed (default New,Active,Re-Opened)
+    #[arg(long, value_name = "STATUS[,STATUS...]")]
+    status: Option<String>,
+    /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
+    #[arg(long)]
+    limit: Option<u32>,
+    /// Restrict to these IPs or ranges, for example 192.0.2.1-192.0.2.9
+    #[arg(long)]
+    ips: Option<String>,
+    /// Restrict to these host IDs (comma list or ranges)
+    #[arg(long)]
+    ids: Option<String>,
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// Print the raw XML of every page instead of the parsed view
+    #[arg(long)]
+    raw: bool,
+}
+
+#[derive(ClapArgs)]
+struct KbCmd {
+    /// List the given QIDs (optional; same as without it)
+    #[arg(long)]
+    list: bool,
+    /// QID or comma separated QIDs (repeatable, at most 100 per call)
+    #[arg(long, value_name = "QID[,QID...]", required = true)]
+    qid: Vec<String>,
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// Print the raw XML response instead of the parsed view
+    #[arg(long)]
+    raw: bool,
+}
+
+#[derive(ClapArgs)]
+struct ConfigureCmd {
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// API base URL, must be https (default https://qualysapi.qualys.com)
+    #[arg(long, conflicts_with_all = ["show", "delete"])]
+    url: Option<String>,
+    /// API username
+    #[arg(long, conflicts_with_all = ["show", "delete"])]
+    username: Option<String>,
+    /// Read the password from stdin (first line). Never pass it as an argument
+    #[arg(long, conflicts_with_all = ["show", "delete"])]
+    password_stdin: bool,
+    /// Request timeout in seconds (default 60)
+    #[arg(long, value_name = "SECONDS", conflicts_with_all = ["show", "delete"])]
+    timeout: Option<u64>,
+    /// Do not verify TLS certificates (not recommended)
+    #[arg(long, conflicts_with_all = ["show", "delete"])]
+    no_verify_tls: bool,
+    /// HTTP(S) proxy URL, for example http://proxy.example:3128
+    #[arg(long, conflicts_with_all = ["show", "delete"])]
+    proxy: Option<String>,
+    /// Skip the connection test
+    #[arg(long, conflicts_with_all = ["show", "delete"])]
+    no_test: bool,
+    /// Print the non-secret settings for the profile
+    #[arg(long, conflicts_with = "delete")]
+    show: bool,
+    /// Remove the profile and its stored password
+    #[arg(long)]
+    delete: bool,
+}
+
+/// If the arguments are `<cmd> [<sub>...] help [...]`, return the path of
+/// the command whose help was asked for. This lets `qualys hosts help` work
+/// for commands without subcommands, ahead of required flags like --qid.
+fn help_request(args: &[String]) -> Option<Vec<String>> {
+    let mut cmd = Cli::command();
+    let mut path = Vec::new();
+    for a in args.iter().skip(1) {
+        if a == "help" {
+            return if path.is_empty() { None } else { Some(path) };
+        }
+        let sub = cmd.find_subcommand(a)?.clone();
+        path.push(sub.get_name().to_string());
+        cmd = sub;
+    }
+    None
+}
+
+/// Print the long help (same as --help) for the command at `path`.
+fn print_help_for(path: &[String]) {
+    let mut cmd = Cli::command();
+    cmd.build();
+    for name in path {
+        cmd = cmd
+            .find_subcommand(name)
+            .expect("path comes from help_request")
+            .clone();
+    }
+    cmd = cmd.bin_name(format!("qualys {}", path.join(" ")));
+    let _ = cmd.print_long_help();
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().collect();
+    if let Some(path) = help_request(&argv) {
+        print_help_for(&path);
+        return ExitCode::SUCCESS;
+    }
+    let cli = Cli::parse();
+    let c = match cli.command {
+        Command::Configure(c) => c,
+        Command::Kb(k) => return run_kb(k),
+        Command::Hosts(h) => return run_hosts(h),
+        Command::Gui(g) => return run_gui(g),
+    };
+    let any_value_flag = c.url.is_some() || c.username.is_some() || c.password_stdin;
+    let interactive = io::stdin().is_terminal() && !any_value_flag;
+    let args = configure::Args {
+        profile: c.profile,
+        url: c.url,
+        username: c.username,
+        password_stdin: c.password_stdin,
+        timeout: c.timeout,
+        no_verify_tls: c.no_verify_tls,
+        proxy: c.proxy,
+        no_test: c.no_test,
+        show: c.show,
+        delete: c.delete,
+    };
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let env = |k: &str| std::env::var(k).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    let mut read_secret = |label: &str| rpassword::prompt_password(label);
+    let mut ctx = configure::Ctx {
+        config_path,
+        env: &env,
+        store: &store,
+        tester: &conntest::test_connection,
+        out: &mut out,
+        input: &mut input,
+        read_secret: &mut read_secret,
+        interactive,
+    };
+    match configure::run(&args, &mut ctx) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_kb(k: KbCmd) -> ExitCode {
+    let _ = k.list; // accepted for `qualys kb --list --qid N`; same behaviour
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let fetch = |s: &config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, f)
+    };
+    let mut ctx = kb::Ctx {
+        config_path,
+        env: &env,
+        store: &store,
+        fetch: &fetch,
+        out: &mut out,
+    };
+    let args = kb::Args {
+        profile: k.profile,
+        qids: k.qid,
+        raw: k.raw,
+    };
+    match kb::run(&args, &mut ctx) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_gui(g: GuiCmd) -> ExitCode {
+    match gui::run(&gui::Args { profile: g.profile }) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_hosts(h: HostsCmd) -> ExitCode {
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let fetch = |s: &config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form_to(&s.url, conntest::DETECTION_PATH, s, u, p, f)
+    };
+    let mut ctx = kb::Ctx {
+        config_path,
+        env: &env,
+        store: &store,
+        fetch: &fetch,
+        out: &mut out,
+    };
+    let args = hosts::Args {
+        profile: h.profile,
+        qids: h.qid,
+        status: h.status,
+        limit: h.limit,
+        ips: h.ips,
+        ids: h.ids,
+        raw: h.raw,
+    };
+    match hosts::run(&args, &mut ctx) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every command, at every depth, must carry an Examples section in its
+    /// long help. Add `after_long_help` with examples to any new command.
+    #[test]
+    fn every_command_has_examples() {
+        fn walk(cmd: &mut clap::Command, path: &str, missing: &mut Vec<String>) {
+            let help = cmd.render_long_help().to_string();
+            if !help.contains("Examples:") || !help.contains("  qualys ") {
+                missing.push(path.to_string());
+            }
+            for sub in cmd.get_subcommands_mut() {
+                if sub.get_name() == "help" {
+                    continue;
+                }
+                let p = format!("{path} {}", sub.get_name());
+                walk(sub, &p, missing);
+            }
+        }
+        let mut cmd = Cli::command();
+        cmd.build();
+        let mut missing = Vec::new();
+        walk(&mut cmd, "qualys", &mut missing);
+        assert!(missing.is_empty(), "commands without examples: {missing:?}");
+    }
+
+    #[test]
+    fn help_request_paths() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            help_request(&v(&["qualys", "hosts", "help"])),
+            Some(v(&["hosts"]))
+        );
+        assert_eq!(
+            help_request(&v(&["qualys", "kb", "help", "x"])),
+            Some(v(&["kb"]))
+        );
+        assert_eq!(
+            help_request(&v(&["qualys", "gui", "help"])),
+            Some(v(&["gui"]))
+        );
+        assert_eq!(help_request(&v(&["qualys", "help"])), None);
+        assert_eq!(
+            help_request(&v(&["qualys", "hosts", "--qid", "help"])),
+            None
+        );
+        assert_eq!(help_request(&v(&["qualys", "nope", "help"])), None);
+    }
+
+    /// Every example line must parse with the real CLI definition, so
+    /// examples cannot drift from the options that exist.
+    #[test]
+    fn every_example_parses() {
+        for ex in [
+            TOP_EXAMPLES,
+            CONFIGURE_EXAMPLES,
+            KB_EXAMPLES,
+            HOSTS_EXAMPLES,
+            GUI_EXAMPLES,
+        ] {
+            for line in ex.lines().map(str::trim) {
+                let cmd = line.rsplit("| ").next().unwrap_or(line);
+                if !cmd.starts_with("qualys ") {
+                    continue;
+                }
+                let argv: Vec<&str> = cmd.split_whitespace().collect();
+                if help_request(&argv.iter().map(|s| s.to_string()).collect::<Vec<_>>()).is_some() {
+                    continue;
+                }
+                match Cli::try_parse_from(&argv) {
+                    Ok(_) => {}
+                    Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => {}
+                    Err(e) => panic!("example does not parse: {cmd}\n{e}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clap_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+}
