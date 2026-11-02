@@ -1,4 +1,10 @@
 //! `qualys hosts --qid <QID[,QID...]>`: list hosts with a detection for a QID.
+//! `qualys hosts --cve <CVE[,CVE...]>`: the same, after resolving each CVE to
+//! its QIDs with the shared Knowledge Base lookup ([`kb::cve_vulns`]). The
+//! resolved QIDs are deduplicated and must fit in one request (at most
+//! [`kb::MAX_QIDS`], the same cap as `--qid`); more is a clear error, never
+//! silently batched. A CVE with no QID is an error and Host List Detection
+//! is not called.
 //!
 //! POST {url}/api/2.0/fo/asset/host/vm/detection/ with action=list,
 //! qids=<list>, status=<list>, truncation_limit=<n> and optional ips / ids,
@@ -35,6 +41,9 @@ const KNOWN_STATUS: [&str; 4] = ["New", "Active", "Re-Opened", "Fixed"];
 pub struct Args {
     pub profile: Option<String>,
     pub qids: Vec<String>,
+    /// Raw --cve values; each may hold a comma separated list. Used when
+    /// non-empty, instead of `qids`.
+    pub cves: Vec<String>,
     pub status: Option<String>,
     pub limit: Option<u32>,
     pub ips: Option<String>,
@@ -359,9 +368,106 @@ pub fn collect(
     })
 }
 
-pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
+/// Validate --cve values: comma separated, each CVE-YYYY-NNNN (any case,
+/// normalised to upper case), deduplicated. No network.
+pub fn parse_cves(values: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in values.iter().flat_map(|v| v.split(',')) {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let c = kb::parse_cve(p)?;
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    if out.is_empty() {
+        return Err("no CVE given: use --cve <CVE[,CVE...]>".into());
+    }
+    if out.len() > kb::MAX_QIDS {
+        return Err(format!(
+            "too many CVEs ({}): at most {} per call",
+            out.len(),
+            kb::MAX_QIDS
+        ));
+    }
+    Ok(out)
+}
+
+/// One stderr line per CVE, for example "CVE-2024-12345 -> QIDs 123, 456".
+pub fn resolution_line(cve: &str, qids: &[u64]) -> String {
+    let list = qids
+        .iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let word = if qids.len() == 1 { "QID" } else { "QIDs" };
+    format!("{cve} -> {word} {list}")
+}
+
+/// Resolve CVEs to deduplicated QIDs through the KB endpoint. Returns the
+/// QIDs and one [`resolution_line`] per CVE. Fails when any CVE has no QID
+/// or the union exceeds [`kb::MAX_QIDS`].
+pub fn resolve_cves(
+    kb_fetch: &kb::Fetcher,
+    settings: &Settings,
+    username: &str,
+    password: &str,
+    cves: &[String],
+) -> Result<(Vec<u64>, Vec<String>), String> {
+    let mut all: Vec<u64> = Vec::new();
+    let mut lines = Vec::new();
+    let mut unmatched = Vec::new();
+    for cve in cves {
+        let mut mine: Vec<u64> = Vec::new();
+        for v in kb::cve_vulns(kb_fetch, settings, username, password, cve)? {
+            if let Ok(n) = v.qid.parse::<u64>() {
+                if n > 0 && !mine.contains(&n) {
+                    mine.push(n);
+                }
+            }
+        }
+        if mine.is_empty() {
+            unmatched.push(cve.clone());
+            continue;
+        }
+        lines.push(resolution_line(cve, &mine));
+        for n in mine {
+            if !all.contains(&n) {
+                all.push(n);
+            }
+        }
+    }
+    if !unmatched.is_empty() {
+        return Err(format!(
+            "no QID in the Knowledge Base matches {}; hosts were not looked up",
+            unmatched.join(", ")
+        ));
+    }
+    if all.len() > kb::MAX_QIDS {
+        return Err(format!(
+            "the CVE(s) resolve to {} QIDs, more than the {} per call limit; use fewer CVEs or --qid",
+            all.len(),
+            kb::MAX_QIDS
+        ));
+    }
+    Ok((all, lines))
+}
+
+/// `kb_fetch` posts to the Knowledge Base endpoint (used for --cve only);
+/// `ctx.fetch` posts to Host List Detection.
+pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), String> {
     // Validate before anything else, so bad input never causes a request.
-    let qids = kb::parse_qids(&args.qids)?;
+    let cves = if args.cves.is_empty() {
+        None
+    } else {
+        Some(parse_cves(&args.cves)?)
+    };
+    let mut qids = match cves {
+        None => kb::parse_qids(&args.qids)?,
+        Some(_) => Vec::new(),
+    };
     let status = parse_status(args.status.as_deref())?;
     let limit = parse_limit(args.limit)?;
     check_list("ips", &args.ips, |c| {
@@ -376,6 +482,13 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
         ctx.env,
         ctx.store,
     )?;
+    if let Some(cves) = &cves {
+        let (resolved, lines) = resolve_cves(kb_fetch, &settings, &username, &password, cves)?;
+        for l in lines {
+            eprintln!("{l}");
+        }
+        qids = resolved;
+    }
     let scrub = |m: String| scrub_secret(&m, &password);
     let qid_strs: Vec<String> = qids.iter().map(u64::to_string).collect();
     let mut base_form = detection_form(&qids, &status, limit);
@@ -486,6 +599,16 @@ mod tests {
     }
 
     fn go(args: &Args, path: &Path, store: &MemStore, fetch: &Fetcher) -> Out {
+        go_with(args, path, store, fetch, fetch)
+    }
+
+    fn go_with(
+        args: &Args,
+        path: &Path,
+        store: &MemStore,
+        fetch: &Fetcher,
+        kb_fetch: &Fetcher,
+    ) -> Out {
         let env = |_: &str| None;
         let mut buf = Vec::new();
         let result = {
@@ -496,7 +619,7 @@ mod tests {
                 fetch,
                 out: &mut buf,
             };
-            run(args, &mut ctx)
+            run(args, &mut ctx, kb_fetch)
         };
         Out {
             result,
@@ -784,5 +907,210 @@ mod tests {
         let e = go(&args("1"), &path, &store, &fetch).result.unwrap_err();
         assert!(!e.contains(PW));
         assert!(e.contains("[redacted]"));
+    }
+
+    // ---- --cve ----
+    const KB_FIXTURE: &str = include_str!("testdata/kb_vuln_list_synthetic.xml");
+    const KB_NO_MATCH: &str = include_str!("testdata/kb_no_match_synthetic.xml");
+
+    fn cve_args(c: &str) -> Args {
+        Args {
+            cves: vec![c.into()],
+            ..Default::default()
+        }
+    }
+
+    /// KB and detection requests go to one sequential mock, each on its own path.
+    fn against_mock_cve(a: &Args, replies: Vec<(u16, String)>) -> (Out, Vec<String>) {
+        let (_d, path, store) = setup();
+        let n = replies.len();
+        let (base, rx) = mock::serve_seq(replies);
+        let b2 = base.clone();
+        let det = move |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+            conntest::post_form_to(&base, DETECTION_PATH, s, u, p, f)
+        };
+        let kbf = move |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+            conntest::post_form_to(&b2, conntest::KB_PATH, s, u, p, f)
+        };
+        let out = go_with(a, &path, &store, &det, &kbf);
+        let reqs: Vec<String> = (0..n)
+            .map_while(|_| rx.recv_timeout(std::time::Duration::from_millis(500)).ok())
+            .collect();
+        assert!(!out.stdout.contains(PW));
+        if let Err(e) = &out.result {
+            assert!(!e.contains(PW));
+        }
+        (out, reqs)
+    }
+
+    fn assert_kb_request(req: &str, cve: &str) {
+        assert!(
+            req.starts_with("POST /api/2.0/fo/knowledge_base/vuln/ HTTP/1.1"),
+            "{req}"
+        );
+        assert!(
+            req.ends_with(&format!("\r\n\r\naction=list&details=Basic&cve={cve}")),
+            "{req}"
+        );
+        assert!(!req.contains(PW));
+    }
+
+    #[test]
+    fn cve_validation() {
+        assert_eq!(
+            parse_cves(&[
+                "cve-2024-12345, CVE-2024-12345".into(),
+                "Cve-1999-0527".into()
+            ])
+            .unwrap(),
+            vec!["CVE-2024-12345".to_string(), "CVE-1999-0527".to_string()]
+        );
+        for bad in [
+            "CVE-24-1234",
+            "CVE-2024-123",
+            "CVE-2024-",
+            "CVE2024-1234",
+            "CVE-20a4-1234",
+            "CVE-2024-1234-5",
+            "CVE-2024-1234;rm",
+            "6600963",
+            "",
+            ",",
+        ] {
+            let e = parse_cves(&[bad.into()]).unwrap_err();
+            assert!(e.contains("CVE"), "{bad}: {e}");
+        }
+        assert!(parse_cves(&["CVE-24-1".into()])
+            .unwrap_err()
+            .contains("invalid CVE id 'CVE-24-1'"));
+    }
+
+    #[test]
+    fn invalid_cve_makes_no_request() {
+        let (_d, path, store) = setup();
+        let fetch = |_: &Settings,
+                     _: &str,
+                     _: &str,
+                     _: &[(&str, &str)]|
+         -> Result<(u16, String), TestError> { panic!("must not be called") };
+        for a in [
+            cve_args("CVE-2024-12"),
+            cve_args("CVE-2024-1234,nope"),
+            Args {
+                status: Some("Bogus".into()),
+                ..cve_args("CVE-2024-1234")
+            },
+        ] {
+            assert!(go(&a, &path, &store, &fetch).result.is_err());
+        }
+    }
+
+    #[test]
+    fn resolution_line_format() {
+        assert_eq!(
+            resolution_line("CVE-2024-12345", &[123, 456]),
+            "CVE-2024-12345 -> QIDs 123, 456"
+        );
+        assert_eq!(resolution_line("CVE-2024-1", &[7]), "CVE-2024-1 -> QID 7");
+    }
+
+    #[test]
+    fn cve_end_to_end_resolves_then_lists_hosts() {
+        let (out, reqs) = against_mock_cve(
+            &cve_args("cve-2099-0001"),
+            vec![(200, KB_FIXTURE.into()), (200, FIXTURE.into())],
+        );
+        out.result.unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_kb_request(&reqs[0], "CVE-2099-0001");
+        assert_request(
+            &reqs[1],
+            "action=list&qids=900001%2C900002&status=New%2CActive%2CRe-Opened&truncation_limit=1000",
+        );
+        // Same per-host output as --qid.
+        let (qout, _) = one(&args("900001,900002"), 200, FIXTURE);
+        assert_eq!(out.stdout, qout.stdout);
+        assert!(out.stdout.contains("2 host(s) found."));
+    }
+
+    #[test]
+    fn several_cves_dedupe_qids_and_keep_options() {
+        let a = Args {
+            status: Some("Fixed".into()),
+            limit: Some(5),
+            ..cve_args("CVE-2099-0001,CVE-2099-0002")
+        };
+        let (out, reqs) = against_mock_cve(
+            &a,
+            vec![
+                (200, KB_FIXTURE.into()),
+                (200, KB_FIXTURE.into()),
+                (200, EMPTY.into()),
+            ],
+        );
+        out.result.unwrap();
+        assert_eq!(reqs.len(), 3);
+        assert_kb_request(&reqs[1], "CVE-2099-0002");
+        assert_request(
+            &reqs[2],
+            "action=list&qids=900001%2C900002&status=Fixed&truncation_limit=5",
+        );
+    }
+
+    #[test]
+    fn cve_without_qid_does_not_call_hosts() {
+        let (_d, path, store) = setup();
+        let det =
+            |_: &Settings,
+             _: &str,
+             _: &str,
+             _: &[(&str, &str)]|
+             -> Result<(u16, String), TestError> { panic!("hosts must not be called") };
+        let kbf = |_: &Settings,
+                   _: &str,
+                   _: &str,
+                   _: &[(&str, &str)]|
+         -> Result<(u16, String), TestError> { Ok((200, KB_NO_MATCH.into())) };
+        let e = go_with(&cve_args("CVE-2099-9999"), &path, &store, &det, &kbf)
+            .result
+            .unwrap_err();
+        assert_eq!(
+            e,
+            "no QID in the Knowledge Base matches CVE-2099-9999; hosts were not looked up"
+        );
+    }
+
+    #[test]
+    fn too_many_resolved_qids_fails_before_hosts() {
+        let mut list = String::new();
+        for q in 1..=kb::MAX_QIDS + 1 {
+            list.push_str(&format!("<VULN><QID>{q}</QID></VULN>"));
+        }
+        let body = format!(
+            "<KNOWLEDGE_BASE_VULN_LIST_OUTPUT><RESPONSE><VULN_LIST>{list}</VULN_LIST></RESPONSE></KNOWLEDGE_BASE_VULN_LIST_OUTPUT>"
+        );
+        let (_d, path, store) = setup();
+        let det =
+            |_: &Settings,
+             _: &str,
+             _: &str,
+             _: &[(&str, &str)]|
+             -> Result<(u16, String), TestError> { panic!("hosts must not be called") };
+        let kbf = move |_: &Settings,
+                        _: &str,
+                        _: &str,
+                        _: &[(&str, &str)]|
+              -> Result<(u16, String), TestError> { Ok((200, body.clone())) };
+        let e = go_with(&cve_args("CVE-2099-0001"), &path, &store, &det, &kbf)
+            .result
+            .unwrap_err();
+        assert!(e.contains("resolve to 101 QIDs"), "{e}");
+    }
+
+    #[test]
+    fn cve_kb_api_error_is_reported() {
+        let (out, reqs) = against_mock_cve(&cve_args("CVE-2099-0001"), vec![(200, API_ERR.into())]);
+        assert_eq!(reqs.len(), 1);
+        assert!(out.result.unwrap_err().contains("Qualys API error 1905"));
     }
 }
