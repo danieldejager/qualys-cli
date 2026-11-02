@@ -266,6 +266,32 @@ pub fn credentials(
     Ok((settings, username, password))
 }
 
+/// One request through `fetch`: checks the HTTP status and scrubs the
+/// password from errors and from the body. Bodies of failed requests are
+/// never returned. Shared by `kb`, `hosts` and `gui`.
+pub fn post_checked(
+    fetch: &Fetcher,
+    settings: &Settings,
+    username: &str,
+    password: &str,
+    form: &[(&str, &str)],
+) -> Result<String, String> {
+    let scrub = |m: String| scrub_secret(&m, password);
+    let (status, body) =
+        fetch(settings, username, password, form).map_err(|e| scrub(e.to_string()))?;
+    map_status(status).map_err(|e| scrub(e.to_string()))?;
+    Ok(scrub(body))
+}
+
+/// Parse a KB list body into vulnerabilities; a Qualys error becomes Err.
+pub fn parse_vulns(body: &str, password: &str) -> Result<Vec<Vuln>, String> {
+    let scrub = |m: String| scrub_secret(&m, password);
+    match parse(body).map_err(scrub)? {
+        Parsed::ApiError { code, text } => Err(scrub(format!("Qualys API error {code}: {text}"))),
+        Parsed::Vulns(v) => Ok(v),
+    }
+}
+
 pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
     // Validate before anything else, so bad input never causes a request.
     let qids = parse_qids(&args.qids)?;
@@ -286,11 +312,7 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
         ("details", "All"),
         ("ids", ids.as_str()),
     ];
-    let (status, body) =
-        (ctx.fetch)(&settings, &username, &password, &form).map_err(|e| scrub(e.to_string()))?;
-    // Never echo bodies of failed requests: they are not needed and are not shown.
-    map_status(status).map_err(|e| scrub(e.to_string()))?;
-    let body = scrub(body);
+    let body = post_checked(ctx.fetch, &settings, &username, &password, &form)?;
     let w = |e: std::io::Error| format!("output error: {e}");
     if args.raw {
         ctx.out.write_all(body.as_bytes()).map_err(w)?;
@@ -299,12 +321,7 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
         }
         return Ok(());
     }
-    let vulns = match parse(&body).map_err(scrub)? {
-        Parsed::ApiError { code, text } => {
-            return Err(scrub(format!("Qualys API error {code}: {text}")))
-        }
-        Parsed::Vulns(v) => v,
-    };
+    let vulns = parse_vulns(&body, &password)?;
     let mut missing = Vec::new();
     let mut first = true;
     for q in &qids {

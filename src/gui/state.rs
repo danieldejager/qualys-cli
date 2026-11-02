@@ -1,0 +1,689 @@
+//! Pure UI state for `qualys gui`. Key events go in, state comes out, and
+//! any work for the outside world (a network request, a CSV export, quit)
+//! is returned as an [`Action`]. No terminal or network access here, so the
+//! whole state machine is unit tested without a terminal.
+
+use crate::hosts::Host;
+use crate::kb::Vuln;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+/// Longest search input accepted (a CVE id is at most about 20 chars).
+pub const MAX_INPUT: usize = 24;
+
+/// A validated search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Query {
+    Qid(u64),
+    /// Normalised to upper case, for example CVE-2024-12345.
+    Cve(String),
+}
+
+/// Parse search input: digits are a QID, CVE-YYYY-NNNN (4 or more digits
+/// in the last part, any case) is a CVE id. Anything else is an error.
+pub fn parse_query(input: &str) -> Result<Query, String> {
+    let s = input.trim();
+    if s.is_empty() {
+        return Err("type a QID (digits) or a CVE id (CVE-YYYY-NNNN)".into());
+    }
+    if s.bytes().all(|b| b.is_ascii_digit()) {
+        let n: u64 = s
+            .parse()
+            .map_err(|_| format!("invalid QID '{s}': number too large"))?;
+        if n == 0 {
+            return Err("invalid QID '0': QIDs start at 1".into());
+        }
+        return Ok(Query::Qid(n));
+    }
+    let up = s.to_ascii_uppercase();
+    let mut parts = up.split('-');
+    let ok = parts.next() == Some("CVE")
+        && parts
+            .next()
+            .is_some_and(|y| y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit()))
+        && parts
+            .next()
+            .is_some_and(|n| (4..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+        && parts.next().is_none();
+    if ok {
+        Ok(Query::Cve(up))
+    } else {
+        Err(format!(
+            "invalid search '{s}': use a QID (digits) or a CVE id (CVE-YYYY-NNNN)"
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Search,
+    Pick,
+    Detail,
+    HostDetail,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    Info,
+    Loading,
+    Error,
+}
+
+/// Work the run loop must do for the state machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    None,
+    Quit,
+    /// Start a request; `id` tags the reply so stale replies are ignored.
+    Fetch {
+        id: u64,
+        query: Query,
+    },
+    Export,
+}
+
+/// Result of a background request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Loaded {
+    /// QIDs matching a CVE (details=Basic).
+    Cve { cve: String, vulns: Vec<Vuln> },
+    /// Full KB entry for a QID and the hosts with a detection for it.
+    Qid {
+        vuln: Box<Vuln>,
+        hosts: Vec<Host>,
+        truncated: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct App {
+    pub screen: Screen,
+    pub input: String,
+    pub status: String,
+    pub status_kind: StatusKind,
+    /// Id of the request in flight, if any.
+    pub pending: Option<u64>,
+    next_id: u64,
+    pub cve: Option<String>,
+    pub picks: Vec<Vuln>,
+    pub pick_sel: usize,
+    pub vuln: Option<Vuln>,
+    pub hosts: Vec<Host>,
+    pub truncated: Option<String>,
+    pub sel: usize,
+    /// Rows visible in the current list, set by the renderer (PageUp/Down).
+    pub page_rows: usize,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub const SEARCH_HINT: &str = "Type a QID or CVE id and press ENTER";
+
+impl App {
+    pub fn new() -> Self {
+        App {
+            screen: Screen::Search,
+            input: String::new(),
+            status: SEARCH_HINT.into(),
+            status_kind: StatusKind::Info,
+            pending: None,
+            next_id: 0,
+            cve: None,
+            picks: Vec::new(),
+            pick_sel: 0,
+            vuln: None,
+            hosts: Vec::new(),
+            truncated: None,
+            sel: 0,
+            page_rows: 8,
+        }
+    }
+
+    pub fn loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    fn info(&mut self, m: impl Into<String>) {
+        self.status = m.into();
+        self.status_kind = StatusKind::Info;
+    }
+
+    pub fn error(&mut self, m: impl Into<String>) {
+        self.status = m.into();
+        self.status_kind = StatusKind::Error;
+    }
+
+    fn fetch(&mut self, query: Query) -> Action {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.pending = Some(id);
+        let what = match &query {
+            Query::Qid(q) => format!("Loading QID {q} and affected hosts..."),
+            Query::Cve(c) => format!("Looking up {c} in the Knowledge Base..."),
+        };
+        self.status = what;
+        self.status_kind = StatusKind::Loading;
+        Action::Fetch { id, query }
+    }
+
+    fn new_search(&mut self) {
+        self.screen = Screen::Search;
+        self.input.clear();
+        self.pending = None;
+        self.info(SEARCH_HINT);
+    }
+
+    /// Handle one key event. Q (and Ctrl+C) always quit.
+    pub fn on_key(&mut self, k: KeyEvent) -> Action {
+        if k.kind == KeyEventKind::Release {
+            return Action::None;
+        }
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return match k.code {
+                KeyCode::Char('c') | KeyCode::Char('C') => Action::Quit,
+                _ => Action::None,
+            };
+        }
+        if let KeyCode::Char('q') | KeyCode::Char('Q') = k.code {
+            return Action::Quit;
+        }
+        match self.screen {
+            Screen::Search => self.key_search(k.code),
+            Screen::Pick => self.key_pick(k.code),
+            Screen::Detail => self.key_detail(k.code),
+            Screen::HostDetail => self.key_host(k.code),
+        }
+    }
+
+    fn key_search(&mut self, code: KeyCode) -> Action {
+        match code {
+            KeyCode::Enter => {
+                if self.loading() {
+                    return Action::None;
+                }
+                match parse_query(&self.input) {
+                    Ok(q) => self.fetch(q),
+                    Err(e) => {
+                        self.error(e);
+                        Action::None
+                    }
+                }
+            }
+            KeyCode::Backspace => {
+                self.input.pop();
+                Action::None
+            }
+            KeyCode::Esc => {
+                if self.loading() {
+                    self.pending = None;
+                    self.info("Cancelled");
+                } else if self.vuln.is_some() {
+                    self.screen = Screen::Detail;
+                    self.info("");
+                } else {
+                    self.input.clear();
+                    self.info(SEARCH_HINT);
+                }
+                Action::None
+            }
+            KeyCode::Char(c) => {
+                let allowed = c.is_ascii_digit() || "cveCVE-".contains(c);
+                if allowed && self.input.len() < MAX_INPUT && !self.loading() {
+                    self.input.push(c.to_ascii_uppercase());
+                }
+                Action::None
+            }
+            _ => Action::None,
+        }
+    }
+
+    fn key_pick(&mut self, code: KeyCode) -> Action {
+        let n = self.picks.len();
+        match code {
+            KeyCode::Enter if !self.loading() => match self.picks.get(self.pick_sel) {
+                Some(v) => match v.qid.parse::<u64>() {
+                    Ok(q) => self.fetch(Query::Qid(q)),
+                    Err(_) => {
+                        self.error(format!("invalid QID in response: '{}'", v.qid));
+                        Action::None
+                    }
+                },
+                None => Action::None,
+            },
+            KeyCode::Esc => {
+                if self.loading() {
+                    self.pending = None;
+                    self.info("Cancelled");
+                } else {
+                    self.new_search();
+                }
+                Action::None
+            }
+            KeyCode::Char('/') | KeyCode::Char('s') | KeyCode::Char('S') => {
+                self.new_search();
+                Action::None
+            }
+            c => {
+                self.pick_sel = move_sel(self.pick_sel, n, self.page_rows, c);
+                Action::None
+            }
+        }
+    }
+
+    fn key_detail(&mut self, code: KeyCode) -> Action {
+        let n = self.hosts.len();
+        match code {
+            KeyCode::Enter => {
+                if n > 0 {
+                    self.screen = Screen::HostDetail;
+                    self.info("");
+                }
+                Action::None
+            }
+            KeyCode::Esc => {
+                if !self.picks.is_empty() && self.picks.len() > 1 {
+                    self.screen = Screen::Pick;
+                    self.info("");
+                } else {
+                    self.new_search();
+                }
+                Action::None
+            }
+            KeyCode::Char('/') | KeyCode::Char('s') | KeyCode::Char('S') => {
+                self.new_search();
+                Action::None
+            }
+            KeyCode::Char('e') | KeyCode::Char('E') => {
+                if n == 0 {
+                    self.error("No hosts to export");
+                    Action::None
+                } else {
+                    Action::Export
+                }
+            }
+            c => {
+                self.sel = move_sel(self.sel, n, self.page_rows, c);
+                Action::None
+            }
+        }
+    }
+
+    fn key_host(&mut self, code: KeyCode) -> Action {
+        match code {
+            KeyCode::Esc => {
+                self.screen = Screen::Detail;
+                self.info("");
+                Action::None
+            }
+            KeyCode::Char('/') | KeyCode::Char('s') | KeyCode::Char('S') => {
+                self.new_search();
+                Action::None
+            }
+            KeyCode::Char('e') | KeyCode::Char('E') => Action::Export,
+            c => {
+                // Up/Down step through hosts without leaving the host view.
+                self.sel = move_sel(self.sel, self.hosts.len(), self.page_rows, c);
+                Action::None
+            }
+        }
+    }
+
+    /// Apply a finished request. Replies for a request that is no longer
+    /// pending (cancelled or superseded) are ignored. May return a follow-up
+    /// fetch (a CVE with exactly one QID goes straight to that QID).
+    pub fn on_loaded(&mut self, id: u64, result: Result<Loaded, String>) -> Action {
+        if self.pending != Some(id) {
+            return Action::None;
+        }
+        self.pending = None;
+        match result {
+            Err(e) => {
+                self.error(e);
+                Action::None
+            }
+            Ok(Loaded::Cve { cve, vulns }) => {
+                self.cve = Some(cve.clone());
+                self.picks = vulns;
+                self.pick_sel = 0;
+                match self.picks.len() {
+                    0 => {
+                        self.error(format!("{cve}: no QID in the Knowledge Base"));
+                        Action::None
+                    }
+                    1 => match self.picks[0].qid.parse::<u64>() {
+                        Ok(q) => self.fetch(Query::Qid(q)),
+                        Err(_) => {
+                            self.error("invalid QID in response");
+                            Action::None
+                        }
+                    },
+                    n => {
+                        self.screen = Screen::Pick;
+                        self.info(format!("{cve} maps to {n} QIDs: pick one"));
+                        Action::None
+                    }
+                }
+            }
+            Ok(Loaded::Qid {
+                vuln,
+                hosts,
+                truncated,
+            }) => {
+                if !self.picks.iter().any(|p| p.qid == vuln.qid) {
+                    self.picks.clear();
+                    self.cve = None;
+                }
+                let msg = match (&truncated, hosts.len()) {
+                    (Some(t), n) => format!("{n} hosts loaded, TRUNCATED: {t}"),
+                    (None, 0) => "No hosts with an open detection for this QID".to_string(),
+                    (None, n) => format!("{n} hosts loaded"),
+                };
+                self.vuln = Some(*vuln);
+                self.hosts = hosts;
+                self.truncated = truncated;
+                self.sel = 0;
+                self.screen = Screen::Detail;
+                self.info(msg);
+                Action::None
+            }
+        }
+    }
+
+    pub fn on_exported(&mut self, result: Result<String, String>) {
+        match result {
+            Ok(path) => self.info(format!("Exported {} hosts to {path}", self.hosts.len())),
+            Err(e) => self.error(format!("Export failed: {e}")),
+        }
+    }
+
+    pub fn selected_host(&self) -> Option<&Host> {
+        self.hosts.get(self.sel)
+    }
+}
+
+/// Move a selection in a list of `n` rows with Up/Down/PageUp/PageDown/
+/// Home/End. Always stays in range.
+pub fn move_sel(sel: usize, n: usize, page: usize, code: KeyCode) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    let page = page.max(1);
+    let last = n - 1;
+    let sel = sel.min(last);
+    match code {
+        KeyCode::Up => sel.saturating_sub(1),
+        KeyCode::Down => (sel + 1).min(last),
+        KeyCode::PageUp => sel.saturating_sub(page),
+        KeyCode::PageDown => (sel + page).min(last),
+        KeyCode::Home => 0,
+        KeyCode::End => last,
+        _ => sel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+    fn typ(app: &mut App, s: &str) {
+        for c in s.chars() {
+            app.on_key(key(KeyCode::Char(c)));
+        }
+    }
+    fn host(ip: &str) -> Host {
+        Host {
+            ip: ip.into(),
+            ..Default::default()
+        }
+    }
+    fn vuln(q: &str) -> Vuln {
+        Vuln {
+            qid: q.into(),
+            ..Default::default()
+        }
+    }
+    fn loaded_qid(q: &str, n: usize) -> Loaded {
+        Loaded::Qid {
+            vuln: Box::new(vuln(q)),
+            hosts: (0..n).map(|i| host(&format!("192.0.2.{i}"))).collect(),
+            truncated: None,
+        }
+    }
+
+    #[test]
+    fn parse_query_qid_and_cve() {
+        assert_eq!(parse_query("6600963"), Ok(Query::Qid(6600963)));
+        assert_eq!(parse_query(" 42 "), Ok(Query::Qid(42)));
+        assert_eq!(
+            parse_query("cve-2024-12345"),
+            Ok(Query::Cve("CVE-2024-12345".into()))
+        );
+        assert_eq!(
+            parse_query("CVE-1999-0527"),
+            Ok(Query::Cve("CVE-1999-0527".into()))
+        );
+        for bad in [
+            "",
+            "0",
+            "12a",
+            "-1",
+            "CVE-24-1234",
+            "CVE-2024-123",
+            "CVE-2024-",
+            "CVE-2024-1234-5",
+            "CVE2024-1234",
+            "CVE-20a4-1234",
+            "XYZ-2024-1234",
+            "99999999999999999999999",
+            "CVE-2024-1234;rm",
+        ] {
+            assert!(parse_query(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn typing_filters_and_enter_fetches() {
+        let mut a = App::new();
+        typ(&mut a, "cve-2099-x0001");
+        assert_eq!(a.input, "CVE-2099-0001");
+        let act = a.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            act,
+            Action::Fetch {
+                id: 1,
+                query: Query::Cve("CVE-2099-0001".into())
+            }
+        );
+        assert_eq!(a.status_kind, StatusKind::Loading);
+        // Enter again while loading does not start a second request.
+        assert_eq!(a.on_key(key(KeyCode::Enter)), Action::None);
+    }
+
+    #[test]
+    fn invalid_input_shows_error_and_no_fetch() {
+        let mut a = App::new();
+        typ(&mut a, "CVE-1");
+        assert_eq!(a.on_key(key(KeyCode::Enter)), Action::None);
+        assert_eq!(a.status_kind, StatusKind::Error);
+        a.on_key(key(KeyCode::Backspace));
+        assert_eq!(a.input, "CVE-");
+    }
+
+    #[test]
+    fn q_and_ctrl_c_always_quit() {
+        for screen in [
+            Screen::Search,
+            Screen::Pick,
+            Screen::Detail,
+            Screen::HostDetail,
+        ] {
+            let mut a = App::new();
+            a.screen = screen;
+            a.pending = Some(9);
+            assert_eq!(a.on_key(key(KeyCode::Char('q'))), Action::Quit);
+            assert_eq!(a.on_key(key(KeyCode::Char('Q'))), Action::Quit);
+            assert_eq!(
+                a.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+                Action::Quit
+            );
+        }
+    }
+
+    #[test]
+    fn qid_result_opens_detail_and_navigation() {
+        let mut a = App::new();
+        typ(&mut a, "900001");
+        let Action::Fetch { id, .. } = a.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        a.on_loaded(id, Ok(loaded_qid("900001", 30)));
+        assert_eq!(a.screen, Screen::Detail);
+        assert_eq!(a.status, "30 hosts loaded");
+        a.page_rows = 8;
+        a.on_key(key(KeyCode::Down));
+        assert_eq!(a.sel, 1);
+        a.on_key(key(KeyCode::PageDown));
+        assert_eq!(a.sel, 9);
+        a.on_key(key(KeyCode::End));
+        assert_eq!(a.sel, 29);
+        a.on_key(key(KeyCode::Down));
+        assert_eq!(a.sel, 29);
+        a.on_key(key(KeyCode::PageUp));
+        assert_eq!(a.sel, 21);
+        a.on_key(key(KeyCode::Home));
+        assert_eq!(a.sel, 0);
+        a.on_key(key(KeyCode::Up));
+        assert_eq!(a.sel, 0);
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.screen, Screen::HostDetail);
+        assert_eq!(a.on_key(key(KeyCode::Char('e'))), Action::Export);
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::Detail);
+        assert_eq!(a.on_key(key(KeyCode::Char('E'))), Action::Export);
+        a.on_key(key(KeyCode::Char('/')));
+        assert_eq!(a.screen, Screen::Search);
+        assert!(a.input.is_empty());
+        // Esc from a new search returns to the previous result.
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::Detail);
+        a.on_key(key(KeyCode::Char('s')));
+        assert_eq!(a.screen, Screen::Search);
+    }
+
+    #[test]
+    fn cve_with_several_qids_shows_pick_list() {
+        let mut a = App::new();
+        typ(&mut a, "CVE-2099-0001");
+        let Action::Fetch { id, .. } = a.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        let act = a.on_loaded(
+            id,
+            Ok(Loaded::Cve {
+                cve: "CVE-2099-0001".into(),
+                vulns: vec![vuln("900001"), vuln("900002")],
+            }),
+        );
+        assert_eq!(act, Action::None);
+        assert_eq!(a.screen, Screen::Pick);
+        a.on_key(key(KeyCode::Down));
+        let act = a.on_key(key(KeyCode::Enter));
+        let Action::Fetch { id, query } = act else {
+            panic!()
+        };
+        assert_eq!(query, Query::Qid(900002));
+        a.on_loaded(id, Ok(loaded_qid("900002", 1)));
+        assert_eq!(a.screen, Screen::Detail);
+        // Esc goes back to the pick list for that CVE.
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::Pick);
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::Search);
+    }
+
+    #[test]
+    fn cve_with_one_qid_goes_straight_to_it_and_none_is_error() {
+        let mut a = App::new();
+        typ(&mut a, "CVE-2099-0001");
+        let Action::Fetch { id, .. } = a.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        let act = a.on_loaded(
+            id,
+            Ok(Loaded::Cve {
+                cve: "CVE-2099-0001".into(),
+                vulns: vec![vuln("900001")],
+            }),
+        );
+        assert!(matches!(
+            act,
+            Action::Fetch {
+                query: Query::Qid(900001),
+                ..
+            }
+        ));
+        let mut b = App::new();
+        typ(&mut b, "CVE-2099-0009");
+        let Action::Fetch { id, .. } = b.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        b.on_loaded(
+            id,
+            Ok(Loaded::Cve {
+                cve: "CVE-2099-0009".into(),
+                vulns: vec![],
+            }),
+        );
+        assert_eq!(b.screen, Screen::Search);
+        assert_eq!(b.status_kind, StatusKind::Error);
+        assert!(b.status.contains("no QID"));
+    }
+
+    #[test]
+    fn errors_cancel_and_stale_replies() {
+        let mut a = App::new();
+        typ(&mut a, "1");
+        let Action::Fetch { id, .. } = a.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        a.on_loaded(id, Err("HTTP 401: authentication failed".into()));
+        assert_eq!(a.status_kind, StatusKind::Error);
+        assert!(!a.loading());
+        let Action::Fetch { id, .. } = a.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        a.on_key(key(KeyCode::Esc));
+        assert!(!a.loading());
+        assert_eq!(a.status, "Cancelled");
+        // The cancelled reply arrives later and is ignored.
+        a.on_loaded(id, Ok(loaded_qid("1", 3)));
+        assert_eq!(a.screen, Screen::Search);
+        assert!(a.hosts.is_empty());
+    }
+
+    #[test]
+    fn export_needs_hosts_and_reports_path() {
+        let mut a = App::new();
+        a.screen = Screen::Detail;
+        assert_eq!(a.on_key(key(KeyCode::Char('e'))), Action::None);
+        assert_eq!(a.status_kind, StatusKind::Error);
+        a.hosts = vec![host("192.0.2.1")];
+        a.on_exported(Ok("qid-1-hosts.csv".into()));
+        assert_eq!(a.status, "Exported 1 hosts to qid-1-hosts.csv");
+        a.on_exported(Err("disk full".into()));
+        assert!(a.status.contains("disk full"));
+    }
+
+    #[test]
+    fn move_sel_bounds() {
+        assert_eq!(move_sel(0, 0, 5, KeyCode::Down), 0);
+        assert_eq!(move_sel(7, 3, 5, KeyCode::Up), 1);
+        assert_eq!(move_sel(0, 3, 0, KeyCode::PageDown), 1);
+    }
+}

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SYNTHETIC FIXTURE for the gui tests and screenshot: invented values only
+     (RFC 5737 addresses, .invalid names). Element names are UNCONFIRMED. -->
+<HOST_LIST_VM_DETECTION_OUTPUT>
+  <RESPONSE>
+    <DATETIME>2026-01-03T00:00:00Z</DATETIME>
+    <HOST_LIST>
+      <HOST>
+        <ID>1001</ID>
+        <IP>192.0.2.10</IP>
+        <OS><![CDATA[Synthetic OS 1.0]]></OS>
+        <DNS><![CDATA[host-a.example.invalid]]></DNS>
+        <LAST_SCAN_DATETIME>2026-01-02T00:00:00Z</LAST_SCAN_DATETIME>
+        <DETECTION_LIST>
+          <DETECTION>
+            <QID>900001</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2025-12-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-01-02T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>5</TIMES_FOUND>
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+      <HOST>
+        <ID>1002</ID>
+        <IP>192.0.2.11</IP>
+        <OS><![CDATA[Synthetic OS 2.0]]></OS>
+        <NETBIOS><![CDATA[HOSTB]]></NETBIOS>
+        <LAST_SCAN_DATETIME>2026-01-01T10:30:00Z</LAST_SCAN_DATETIME>
+        <DETECTION_LIST>
+          <DETECTION>
+            <QID>900001</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <STATUS>New</STATUS>
+            <FIRST_FOUND_DATETIME>2026-01-01T10:30:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-01-01T10:30:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>1</TIMES_FOUND>
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+      <HOST>
+        <ID>1003</ID>
+        <IP>198.51.100.7</IP>
+        <OS><![CDATA[Synthetic Server 3.1]]></OS>
+        <DNS><![CDATA[host-c.example.invalid]]></DNS>
+        <LAST_SCAN_DATETIME>2025-12-30T21:50:00Z</LAST_SCAN_DATETIME>
+        <DETECTION_LIST>
+          <DETECTION>
+            <QID>900001</QID>
+            <TYPE>Potential</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <STATUS>Re-Opened</STATUS>
+            <FIRST_FOUND_DATETIME>2025-11-15T08:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2025-12-30T21:50:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+    </HOST_LIST>
+  </RESPONSE>
+</HOST_LIST_VM_DETECTION_OUTPUT>

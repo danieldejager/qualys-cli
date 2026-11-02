@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) and `qualys hosts` (plain text list of hosts with a detection for a QID) are implemented. No DOS styling or banner yet.
+Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) `qualys hosts` (plain text list of hosts with a detection for a QID) and `qualys gui` (full-screen DOS-style lookup by QID or CVE) are implemented. No logo banner yet.
 
 ## Design decisions so far
 
@@ -172,3 +172,22 @@ action=list&qids=<QIDs>&status=<statuses>&truncation_limit=<limit>[&ips=...][&id
 - API errors, 401, 403, 429 and 5xx behave like `kb`. No files are written.
 
 Note: host data is sensitive. The element names parsed (`HOST_LIST_VM_DETECTION_OUTPUT/RESPONSE/HOST_LIST/HOST`, `DETECTION_LIST/DETECTION`, `WARNING/URL`) are unconfirmed; tests use SYNTHETIC fixtures with invented values (192.0.2.x, example.invalid).
+
+## Full-screen lookup: `qualys gui`
+
+```
+qualys gui
+qualys gui --profile eu
+NO_COLOR=1 qualys gui          # same layout, no colours
+```
+
+Type a QID or a CVE id (CVE-YYYY-NNNN) and press Enter. A QID shows its title, severity, CVEs and an AFFECTED HOSTS table (IP, hostname, OS, last detected in UTC). A CVE lists the QIDs that reference it; pick one with Enter (a single match opens straight away).
+
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel a lookup); `/` or S new search; E export; Q quits from any screen (Ctrl+C too).
+
+- Same profile, password, client and headers as `kb` and `hosts`. The password is read from the OS credential store and never shown.
+- Requests: QID uses the `kb` request (`details=All&ids=<QID>`) then the `hosts` detection request with the default statuses and limit, including the same pagination rules and caps. CVE uses `POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>` (added in Qualys Cloud Platform 10.25).
+- Requests run on a background thread, so keys keep working while a lookup is in progress. A reply to an old search is ignored.
+- E writes `qid-<QID>-hosts.csv` in the current directory with IP, HOSTNAME, OS, LAST_DETECTED, STATUS and HOST_ID. An existing file is never overwritten: `-1`, `-2` and so on are added. Fields are quoted, and values starting with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe (OWASP CSV injection guidance). The file holds host data, so treat it as sensitive.
+- Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic.
+- Severity labels on screen: 1 MINIMAL, 2 LOW, 3 MEDIUM, 4 HIGH, 5 CRITICAL.

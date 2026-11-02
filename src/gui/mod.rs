@@ -1,0 +1,306 @@
+//! `qualys gui`: full-screen DOS style lookup by QID or CVE.
+//!
+//! The UI state is a pure struct ([`state::App`]); rendering is a pure
+//! function ([`view::render`]); network work runs on a background thread
+//! and reports back over a channel, so key handling never blocks and Q
+//! always quits. The terminal is restored on exit, on error and on panic
+//! (ratatui::try_init installs a panic hook that restores it first).
+//!
+//! Requests reuse the shared helpers: kb::credentials for the profile and
+//! password, kb::post_checked through conntest for HTTP, kb::parse_vulns,
+//! and hosts::collect for Host List Detection with safe pagination.
+//!
+//! CVE lookup: POST {url}/api/2.0/fo/knowledge_base/vuln/ with action=list,
+//! details=Basic and cve=<CVE id>. The `cve` parameter is documented in the
+//! Qualys Cloud Platform 10.25 API release notes ("KnowledgeBase: Add CVE
+//! Endpoint to Gather QID details", sample `action=list&cve=CVE-1999-0527`);
+//! it lists the QIDs that exactly match the CVE.
+
+pub mod csv;
+pub mod state;
+pub mod view;
+
+use crate::config::{self, Settings};
+use crate::conntest::{self, DETECTION_PATH};
+use crate::hosts::{self, Collected};
+use crate::kb::{self, Fetcher};
+use crate::secrets::KeyringStore;
+use ratatui::crossterm::event::{self, Event};
+use state::{Action, App, Loaded, Query};
+use std::io::IsTerminal;
+use std::sync::mpsc;
+use std::time::Duration;
+
+#[derive(Debug, Clone, Default)]
+pub struct Args {
+    pub profile: Option<String>,
+}
+
+/// Run one lookup. `kb_fetch` posts to the KB endpoint, `det_fetch` to the
+/// Host List Detection endpoint. Pure apart from the fetchers, so it is
+/// tested against fixtures and a local mock server.
+pub fn load(
+    query: &Query,
+    kb_fetch: &Fetcher,
+    det_fetch: &Fetcher,
+    settings: &Settings,
+    username: &str,
+    password: &str,
+) -> Result<Loaded, String> {
+    match query {
+        Query::Cve(cve) => {
+            let form = [
+                ("action", "list"),
+                ("details", "Basic"),
+                ("cve", cve.as_str()),
+            ];
+            let body = kb::post_checked(kb_fetch, settings, username, password, &form)?;
+            let vulns = kb::parse_vulns(&body, password)?;
+            Ok(Loaded::Cve {
+                cve: cve.clone(),
+                vulns,
+            })
+        }
+        Query::Qid(q) => {
+            let ids = q.to_string();
+            let form = [
+                ("action", "list"),
+                ("details", "All"),
+                ("ids", ids.as_str()),
+            ];
+            let body = kb::post_checked(kb_fetch, settings, username, password, &form)?;
+            let vuln = kb::parse_vulns(&body, password)?
+                .into_iter()
+                .find(|v| v.qid == ids)
+                .ok_or_else(|| format!("QID {q} not found in the Knowledge Base"))?;
+            let base = hosts::detection_form(&[*q], hosts::DEFAULT_STATUS, hosts::DEFAULT_LIMIT);
+            let Collected {
+                hosts, truncated, ..
+            } = hosts::collect(det_fetch, settings, username, password, &base, None)?;
+            Ok(Loaded::Qid {
+                vuln: Box::new(vuln),
+                hosts,
+                truncated,
+            })
+        }
+    }
+}
+
+/// Resolve credentials and run [`load`] with the real HTTP client.
+fn load_live(profile: Option<&str>, query: &Query) -> Result<Loaded, String> {
+    let config_path = config::default_config_path()?;
+    let env = |k: &str| std::env::var(k).ok();
+    let (settings, username, password) =
+        kb::credentials(profile, &config_path, &env, &KeyringStore)?;
+    let kb_fetch = |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, f)
+    };
+    let det_fetch = |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form_to(&s.url, DETECTION_PATH, s, u, p, f)
+    };
+    load(
+        query, &kb_fetch, &det_fetch, &settings, &username, &password,
+    )
+}
+
+/// Restores the terminal when dropped (normal exit and error paths).
+struct Restore;
+impl Drop for Restore {
+    fn drop(&mut self) {
+        ratatui::restore();
+    }
+}
+
+pub fn run(args: &Args) -> Result<(), String> {
+    if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+        return Err(
+            "qualys gui needs an interactive terminal (stdin and stdout must be a TTY); \
+                    use qualys kb or qualys hosts for plain output"
+                .into(),
+        );
+    }
+    let theme = view::Theme::from_env(std::env::var("NO_COLOR").ok());
+    let mut terminal =
+        ratatui::try_init().map_err(|e| format!("could not start the terminal UI: {e}"))?;
+    let _restore = Restore;
+    let mut app = App::new();
+    let (tx, rx) = mpsc::channel::<(u64, Result<Loaded, String>)>();
+    loop {
+        terminal
+            .draw(|f| view::draw(f, &mut app, theme))
+            .map_err(|e| format!("terminal error: {e}"))?;
+        let mut action = Action::None;
+        if event::poll(Duration::from_millis(100)).map_err(|e| format!("terminal error: {e}"))? {
+            if let Event::Key(k) = event::read().map_err(|e| format!("terminal error: {e}"))? {
+                action = app.on_key(k);
+            }
+        }
+        if action == Action::None {
+            if let Ok((id, result)) = rx.try_recv() {
+                action = app.on_loaded(id, result);
+            }
+        }
+        match action {
+            Action::None => {}
+            Action::Quit => return Ok(()),
+            Action::Fetch { id, query } => {
+                let tx = tx.clone();
+                let profile = args.profile.clone();
+                std::thread::spawn(move || {
+                    let r = load_live(profile.as_deref(), &query);
+                    let _ = tx.send((id, r));
+                });
+            }
+            Action::Export => {
+                let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
+                let r = std::env::current_dir()
+                    .map_err(|e| e.to_string())
+                    .and_then(|d| csv::export(&d, &qid, &app.hosts))
+                    .map(|p| p.display().to_string());
+                app.on_exported(r);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conntest::{mock, TestError};
+
+    const PW: &str = "Zebra-Quokka-7731-NotARealPassword";
+    const KB: &str = include_str!("../testdata/kb_vuln_list_synthetic.xml");
+    const HOSTS: &str = include_str!("../testdata/hosts_gui_synthetic.xml");
+    const NO_MATCH: &str = include_str!("../testdata/kb_no_match_synthetic.xml");
+
+    fn settings(url: &str) -> Settings {
+        Settings {
+            profile: "default".into(),
+            url: url.into(),
+            username: Some("alice".into()),
+            timeout_secs: 5,
+            verify_tls: true,
+            proxy: None,
+        }
+    }
+
+    fn never(
+        _: &Settings,
+        _: &str,
+        _: &str,
+        _: &[(&str, &str)],
+    ) -> Result<(u16, String), TestError> {
+        panic!("must not be called")
+    }
+
+    #[test]
+    fn cve_lookup_sends_cve_param_to_kb_endpoint() {
+        let (base, rx) = mock::serve_with(200, KB);
+        let kb_fetch = move |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+            conntest::post_form(&base, s, u, p, f)
+        };
+        let r = load(
+            &Query::Cve("CVE-2099-0001".into()),
+            &kb_fetch,
+            &never,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap();
+        let Loaded::Cve { cve, vulns } = r else {
+            panic!()
+        };
+        assert_eq!(cve, "CVE-2099-0001");
+        assert_eq!(vulns.len(), 2);
+        let req = rx.recv().unwrap();
+        assert!(
+            req.starts_with("POST /api/2.0/fo/knowledge_base/vuln/ HTTP/1.1"),
+            "{req}"
+        );
+        assert!(
+            req.ends_with("action=list&details=Basic&cve=CVE-2099-0001"),
+            "{req}"
+        );
+        assert!(!req.contains(PW));
+    }
+
+    #[test]
+    fn qid_lookup_gets_kb_entry_and_hosts() {
+        let kb_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            assert_eq!(
+                f,
+                &[("action", "list"), ("details", "All"), ("ids", "900001")]
+            );
+            Ok((200, KB.to_string()))
+        };
+        let det_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            assert!(f.contains(&("qids", "900001")));
+            assert!(f.contains(&("status", "New,Active,Re-Opened")));
+            Ok((200, HOSTS.to_string()))
+        };
+        let r = load(
+            &Query::Qid(900001),
+            &kb_fetch,
+            &det_fetch,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap();
+        let Loaded::Qid {
+            vuln,
+            hosts,
+            truncated,
+        } = r
+        else {
+            panic!()
+        };
+        assert_eq!(vuln.title, "Synthetic Example Remote Code Execution");
+        assert_eq!(hosts.len(), 3);
+        assert_eq!(truncated, None);
+    }
+
+    #[test]
+    fn errors_are_reported_and_scrubbed() {
+        let kb_fetch =
+            |_: &Settings, _: &str, _: &str, _: &[(&str, &str)]| Ok((200, NO_MATCH.to_string()));
+        let e = load(
+            &Query::Qid(42),
+            &kb_fetch,
+            &never,
+            &settings("https://x.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap_err();
+        assert!(e.contains("QID 42 not found"), "{e}");
+        let leaky = |_: &Settings, _: &str, p: &str, _: &[(&str, &str)]| {
+            Ok((401, format!("<html>{p}</html>")))
+        };
+        let e = load(
+            &Query::Qid(1),
+            &leaky,
+            &never,
+            &settings("https://x.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap_err();
+        assert!(e.contains("401"), "{e}");
+        assert!(!e.contains(PW));
+        let net = |_: &Settings, _: &str, p: &str, _: &[(&str, &str)]| {
+            Err(TestError::Network(format!("boom {p}")))
+        };
+        let e = load(
+            &Query::Cve("CVE-2099-0001".into()),
+            &net,
+            &never,
+            &settings("https://x.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap_err();
+        assert!(!e.contains(PW));
+    }
+}

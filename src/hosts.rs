@@ -18,7 +18,7 @@
 //! n is the id_min in the WARNING URL if present, else last host ID + 1.
 
 use crate::config::Settings;
-use crate::conntest::{map_status, scrub_secret};
+use crate::conntest::scrub_secret;
 use crate::kb::{self, child_text, Ctx};
 
 /// Default and maximum truncation_limit (hosts per page).
@@ -221,7 +221,7 @@ pub fn check_next_url(next: &str, base: &str) -> Result<Option<u64>, String> {
     Ok(None)
 }
 
-fn name_of(h: &Host) -> &str {
+pub fn name_of(h: &Host) -> &str {
     if !h.dns.is_empty() {
         &h.dns
     } else {
@@ -254,69 +254,68 @@ pub fn render(h: &Host, qids: &[String]) -> String {
     s
 }
 
-pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
-    // Validate before anything else, so bad input never causes a request.
-    let qids = kb::parse_qids(&args.qids)?;
-    let status = parse_status(args.status.as_deref())?;
-    let limit = parse_limit(args.limit)?.to_string();
-    check_list("ips", &args.ips, |c| {
-        c.is_ascii_hexdigit() || ".:,-/ ".contains(c)
-    })?;
-    check_list("ids", &args.ids, |c| {
-        c.is_ascii_digit() || ",- ".contains(c)
-    })?;
-    let (settings, username, password): (Settings, String, String) = kb::credentials(
-        args.profile.as_deref(),
-        &ctx.config_path,
-        ctx.env,
-        ctx.store,
-    )?;
-    let scrub = |m: String| scrub_secret(&m, &password);
+/// Form for a Host List Detection request: action, qids, status, limit.
+pub fn detection_form(qids: &[u64], status: &str, limit: u32) -> Vec<(&'static str, String)> {
     let qid_list = qids
         .iter()
         .map(u64::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let qid_strs: Vec<String> = qids.iter().map(u64::to_string).collect();
-    let mut base_form: Vec<(&str, String)> = vec![
+    vec![
         ("action", "list".into()),
         ("qids", qid_list),
-        ("status", status),
-        ("truncation_limit", limit),
-    ];
-    if let Some(ips) = &args.ips {
-        base_form.push(("ips", ips.replace(' ', "")));
-    }
-    if let Some(ids) = &args.ids {
-        base_form.push(("ids", ids.replace(' ', "")));
-    }
-    let w = |e: std::io::Error| format!("output error: {e}");
+        ("status", status.into()),
+        ("truncation_limit", limit.to_string()),
+    ]
+}
+
+/// Receives each raw page body (page number, scrubbed body) in --raw mode.
+pub type RawSink<'a> = dyn FnMut(usize, &str) -> Result<(), String> + 'a;
+
+/// Result of [`collect`].
+#[derive(Debug, Default)]
+pub struct Collected {
+    pub hosts: Vec<Host>,
+    /// Some(reason) when a page or host cap stopped the paging early.
+    pub truncated: Option<String>,
+    /// Raw mode only: a page could not be parsed, so paging stopped quietly.
+    pub stopped: bool,
+}
+
+/// Request every page of a Host List Detection query with safe pagination
+/// (see module docs). Shared by `hosts` and `gui`. With `raw`, each page is
+/// passed to the sink and an unparsable page stops quietly.
+pub fn collect(
+    fetch: &kb::Fetcher,
+    settings: &Settings,
+    username: &str,
+    password: &str,
+    base_form: &[(&'static str, String)],
+    mut raw: Option<&mut RawSink>,
+) -> Result<Collected, String> {
+    let scrub = |m: String| scrub_secret(&m, password);
     let mut id_min: Option<u64> = None;
     let mut hosts: Vec<Host> = Vec::new();
     let mut truncated: Option<String> = None;
     for page in 1..=MAX_PAGES {
-        let mut form = base_form.clone();
-        let id_min_s;
+        let mut form = base_form.to_vec();
         if let Some(n) = id_min {
-            id_min_s = n.to_string();
-            form.push(("id_min", id_min_s.clone()));
+            form.push(("id_min", n.to_string()));
         }
         let form_ref: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let (code, body) = (ctx.fetch)(&settings, &username, &password, &form_ref)
-            .map_err(|e| scrub(e.to_string()))?;
         // Never echo bodies of failed requests.
-        map_status(code).map_err(|e| scrub(e.to_string()))?;
-        let body = scrub(body);
-        if args.raw {
-            writeln!(ctx.out, "=== page {page} (raw XML) ===").map_err(w)?;
-            ctx.out.write_all(body.as_bytes()).map_err(w)?;
-            if !body.ends_with('\n') {
-                writeln!(ctx.out).map_err(w)?;
-            }
+        let body = kb::post_checked(fetch, settings, username, password, &form_ref)?;
+        if let Some(sink) = raw.as_mut() {
+            sink(page, &body)?;
         }
         let parsed = match parse(&body) {
             Ok(p) => p,
-            Err(_) if args.raw => return Ok(()),
+            Err(_) if raw.is_some() => {
+                return Ok(Collected {
+                    stopped: true,
+                    ..Default::default()
+                })
+            }
             Err(e) => return Err(scrub(e)),
         };
         let (page_hosts, next) = match parsed {
@@ -349,6 +348,61 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
         if page == MAX_PAGES {
             truncated = Some(format!("page cap of {MAX_PAGES} reached"));
         }
+    }
+    if hosts.len() > MAX_HOSTS {
+        hosts.truncate(MAX_HOSTS);
+    }
+    Ok(Collected {
+        hosts,
+        truncated,
+        stopped: false,
+    })
+}
+
+pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
+    // Validate before anything else, so bad input never causes a request.
+    let qids = kb::parse_qids(&args.qids)?;
+    let status = parse_status(args.status.as_deref())?;
+    let limit = parse_limit(args.limit)?;
+    check_list("ips", &args.ips, |c| {
+        c.is_ascii_hexdigit() || ".:,-/ ".contains(c)
+    })?;
+    check_list("ids", &args.ids, |c| {
+        c.is_ascii_digit() || ",- ".contains(c)
+    })?;
+    let (settings, username, password): (Settings, String, String) = kb::credentials(
+        args.profile.as_deref(),
+        &ctx.config_path,
+        ctx.env,
+        ctx.store,
+    )?;
+    let scrub = |m: String| scrub_secret(&m, &password);
+    let qid_strs: Vec<String> = qids.iter().map(u64::to_string).collect();
+    let mut base_form = detection_form(&qids, &status, limit);
+    if let Some(ips) = &args.ips {
+        base_form.push(("ips", ips.replace(' ', "")));
+    }
+    if let Some(ids) = &args.ids {
+        base_form.push(("ids", ids.replace(' ', "")));
+    }
+    let w = |e: std::io::Error| format!("output error: {e}");
+    let out = &mut *ctx.out;
+    let mut raw_sink = |page: usize, body: &str| -> Result<(), String> {
+        writeln!(out, "=== page {page} (raw XML) ===").map_err(w)?;
+        out.write_all(body.as_bytes()).map_err(w)?;
+        if !body.ends_with('\n') {
+            writeln!(out).map_err(w)?;
+        }
+        Ok(())
+    };
+    let sink: Option<&mut RawSink> = if args.raw { Some(&mut raw_sink) } else { None };
+    let Collected {
+        mut hosts,
+        truncated,
+        stopped,
+    } = collect(ctx.fetch, &settings, &username, &password, &base_form, sink)?;
+    if stopped {
+        return Ok(());
     }
     if args.raw {
         if let Some(t) = truncated {
