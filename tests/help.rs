@@ -58,7 +58,9 @@ fn hosts_help_has_cve_examples() {
             "{form:?}"
         );
         assert!(out.contains("qualys hosts --cve CVE-2024-12345,CVE-2023-4567"));
-        assert!(out.contains("Exactly one of --qid or --cve is required."));
+        assert!(
+            out.contains("Exactly one of --qid, --cve or --status (with no value) is required.")
+        );
     }
 }
 
@@ -76,6 +78,89 @@ fn hosts_qid_and_cve_are_exclusive_and_one_is_required() {
     assert_eq!(o.status.code(), Some(2));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("cannot be used with"), "{err}");
+}
+
+#[test]
+fn hosts_help_has_status_mode_flags_and_examples() {
+    for form in [
+        &["hosts", "help"][..],
+        &["hosts", "--help"],
+        &["help", "hosts"],
+    ] {
+        let o = qualys(form);
+        assert!(o.status.success(), "{form:?}");
+        let out = String::from_utf8_lossy(&o.stdout);
+        for flag in [
+            "--status [<STATUS[,STATUS...]>]",
+            "--sev <SEV[,SEV...]>",
+            "--days <N>",
+            "--trend",
+            "--json",
+        ] {
+            assert!(out.contains(flag), "{form:?} lacks {flag}\n{out}");
+        }
+        for ex in [
+            "qualys hosts --status\n",
+            "qualys hosts --status --sev 4,5 --days 90 --trend\n",
+            "qualys hosts --status --sev 5 --days 30 --json\n",
+        ] {
+            assert!(out.contains(ex), "{form:?} lacks example {ex}");
+        }
+    }
+    // Top level help shows the trend example too.
+    let o = qualys(&["help"]);
+    assert!(String::from_utf8_lossy(&o.stdout)
+        .contains("qualys hosts --status --sev 4,5 --days 90 --trend"));
+}
+
+#[test]
+fn hosts_help_word_is_not_an_unexpected_argument() {
+    // Daniel reported "unexpected argument 'help'" for this form earlier.
+    let o = qualys(&["hosts", "help"]);
+    assert!(o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!err.contains("unexpected argument"), "{err}");
+}
+
+#[test]
+fn hosts_status_mode_validation() {
+    let cases: &[(&[&str], &str)] = &[
+        (
+            &["hosts", "--status", "--qid", "1"],
+            "cannot be used with --qid or --cve",
+        ),
+        (
+            &["hosts", "--qid", "1", "--status"],
+            "cannot be used with --qid or --cve",
+        ),
+        (&["hosts", "--status", "Fixed"], "one of them is required"),
+        (
+            &["hosts", "--qid", "1", "--status", "Fixed", "--trend"],
+            "work only in status mode",
+        ),
+        (&["hosts", "--sev", "4"], "--status"),
+        (&["hosts", "--trend"], "--status"),
+        (&["hosts", "--status", "--raw"], "use --json"),
+    ];
+    for (args, want) in cases {
+        let o = qualys(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains(want), "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn hosts_status_bad_sev_fails_before_any_network() {
+    let o = Command::new(env!("CARGO_BIN_EXE_qualys"))
+        .args(["hosts", "--status", "--sev", "4,9"])
+        .env("QUALYS_PASSWORD", "unused")
+        .env("QUALYS_URL", "https://192.0.2.1")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("invalid --sev value '9'"), "{err}");
 }
 
 #[test]

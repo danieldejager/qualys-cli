@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) `qualys hosts` (plain text list of hosts with a detection for a QID or CVE) and `qualys gui` (full-screen DOS-style lookup by QID or CVE) are implemented. No logo banner yet.
+Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) `qualys hosts` (plain text list of hosts with a detection for a QID or CVE, and `--status` severity trend by status) and `qualys gui` (full-screen DOS-style lookup by QID or CVE) are implemented. No logo banner yet.
 
 ## Design decisions so far
 
@@ -178,6 +178,94 @@ action=list&qids=<QIDs>&status=<statuses>&truncation_limit=<limit>[&ips=...][&id
 - API errors, 401, 403, 429 and 5xx behave like `kb`. No files are written.
 
 Note: host data is sensitive. The element names parsed (`HOST_LIST_VM_DETECTION_OUTPUT/RESPONSE/HOST_LIST/HOST`, `DETECTION_LIST/DETECTION`, `WARNING/URL`) are unconfirmed; tests use SYNTHETIC fixtures with invented values (192.0.2.x, example.invalid).
+
+## Severity trend by status: `qualys hosts --status`
+
+`qualys hosts --status` (no value after `--status`) is its own mode: it reports, per severity, how many detections were New, Re-opened and Fixed over the last N days, what is still not patched, the fix rate, the average days to fix and the growth of the open count.
+
+```
+qualys hosts --status                                   # summary, severity 4 and 5, last 90 days
+qualys hosts --status --sev 4,5 --days 90 --trend       # plus weekly tables and sparklines
+qualys hosts --status --sev 5 --days 30 --json          # machine output
+qualys hosts --status --sev 1,2,3,4,5 --days 365 --trend --ips 192.0.2.1-192.0.2.254
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--status` | Start status trend mode (no value). With a value it stays the `--qid`/`--cve` status filter |
+| `--sev LIST` | Severities 1 to 5, comma separated (default `4,5`). Labels: 1 Minimal, 2 Medium, 3 Serious, 4 Critical, 5 Urgent |
+| `--days N` | Window length ending now, 1 to 3650 (default 90) |
+| `--trend` | Weekly tables (week starting dates) and a sparkline per severity; without it only the SUMMARY block is printed |
+| `--json` | The same figures as JSON |
+| `--limit`, `--ips`, `--ids`, `--profile` | As for `qualys hosts` |
+
+Validation: `--status` with no value cannot be combined with `--qid` or `--cve`; `--status Fixed` (a value) needs `--qid` or `--cve`; `--sev`, `--days`, `--trend` and `--json` need status mode; `--raw` is not available in status mode. All of these exit 2 with a clear message.
+
+Data: one Host List Detection query (`severities=<list>`, `status=New,Active,Re-Opened,Fixed`, `show_reopened_info=1`, same safe paging and caps as `qualys hosts`). Per detection it uses `FIRST_FOUND_DATETIME`, `LAST_FOUND_DATETIME`, `LAST_FIXED_DATETIME`, `LAST_REOPENED_DATETIME`, `STATUS`, `QID` and `SEVERITY`. A detection without `SEVERITY` gets it from the Knowledge Base (one lookup per QID per run).
+
+How the figures are computed, for the window [now minus N days, now]:
+
+* New: `FIRST_FOUND` in the window. Re-opened: `LAST_REOPENED` in the window. Fixed (patched): status Fixed and `LAST_FIXED` in the window.
+* Open at a date D: `FIRST_FOUND` on or before D and not fixed by D; a re-open after the last fix makes it open again from `LAST_REOPENED`. Computed at the window start, each week boundary and the end.
+* Still not patched: open at any point in the window and currently New, Active or Re-Opened.
+* Growth % = (open at end minus open at start) / open at start x 100, `n/a` when open at start is 0. Fix rate = fixed / everything open in the window. Average days to fix = `FIRST_FOUND` to `LAST_FIXED` for the fixes in the window.
+
+Caveats printed under the output: Qualys keeps only the latest state per detection, so weekly values are a reconstruction; a warning appears when the earliest `LAST_FIXED` is well after the window start with no early fixes (fixed history possibly cut by retention), and when paging caps truncated the data.
+
+Example output, rendered from the SYNTHETIC test fixture `src/testdata/hosts_trend_synthetic.xml` (example data, not a real tenant; reproduce with `cargo test sample_output -- --nocapture`):
+
+```
+Severity 4 and 5 trend, last 90 days (3 Aug 2026 to 1 Nov 2026)
+Source: Host List Detection, statuses New, Active, Re-Opened, Fixed
+
+SEVERITY 5 (Urgent)
+Week starting   Open   New   Re-opened   Fixed   Net
+3 Aug 2026        14     2           0       0    +2
+10 Aug 2026       16     2           0       0    +2
+17 Aug 2026       17     2           0       1    +1
+24 Aug 2026       18     2           0       0    +1
+31 Aug 2026       19     1           0       0    +1
+7 Sep 2026        19     2           0       1     0
+14 Sep 2026       19     1           0       0     0
+21 Sep 2026       22     3           0       0    +3
+28 Sep 2026       21     0           0       1    -1
+5 Oct 2026        23     3           0       0    +2
+12 Oct 2026       24     1           1       0    +1
+19 Oct 2026       28     2           3       1    +4
+26 Oct 2026       25     0           1       4    -3
+At start 12 -> at end 25   (+13, growth +108.3%)
+Trend  ▁▁▂▃▃▄▄▄▅▄▅▆█▆
+
+SEVERITY 4 (Critical)
+Week starting   Open   New   Re-opened   Fixed   Net
+3 Aug 2026        30     6           0       0    +6
+10 Aug 2026       34     5           0       1    +4
+17 Aug 2026       35     5           0       2    +1
+24 Aug 2026       34     4           0       5    -1
+31 Aug 2026       35     2           0       1    +1
+7 Sep 2026        36     5           0       4    +1
+14 Sep 2026       37     4           0       3    +1
+21 Sep 2026       34     3           0       6    -3
+28 Sep 2026       32     0           0       2    -2
+5 Oct 2026        29     0           1       2    -3
+12 Oct 2026       24     0           0       4    -5
+19 Oct 2026       22     0           2       4    -2
+26 Oct 2026       22     0           2       2     0
+At start 24 -> at end 22   (-2, growth -8.3%)
+Trend  ▁▄▆▇▆▇▇█▆▅▄▁▁▁
+
+SUMMARY (90 days)
+                        Sev 5     Sev 4    Combined
+New                        21        34          55
+Re-opened                   5         5          10
+Fixed (patched)             8        36          44
+Still not patched          25        22          47
+Fix rate                24.2%     62.1%       48.4%
+Avg days to fix         130.8      74.7        84.9
+Growth %              +108.3%     -8.3%      +30.6%
+
+Note: Qualys keeps only the latest state per detection (one FIRST_FOUND, LAST_FIXED and LAST_REOPENED), so weekly values are a reconstruction, not a stored history.
+```
 
 ## Full-screen lookup: `qualys gui`
 

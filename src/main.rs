@@ -8,6 +8,7 @@ mod gui;
 mod hosts;
 mod kb;
 mod secrets;
+mod trend;
 
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
@@ -33,7 +34,7 @@ enum Command {
     /// Look up QIDs in the Qualys Knowledge Base (plain text)
     #[command(after_long_help = KB_EXAMPLES)]
     Kb(KbCmd),
-    /// List hosts with a detection for QIDs or CVEs (Host List Detection, plain text)
+    /// List hosts with a detection for QIDs or CVEs, or a severity trend by status
     #[command(after_long_help = HOSTS_EXAMPLES)]
     Hosts(HostsCmd),
     /// Full-screen lookup by QID or CVE: details, affected hosts, CSV export
@@ -54,6 +55,9 @@ Examples:
 
   # List hosts affected by a CVE (resolved to QIDs first)
   qualys hosts --cve CVE-2024-12345
+
+  # Severity 4 and 5 trend over the last 90 days by status
+  qualys hosts --status --sev 4,5 --days 90 --trend
 
   # Full-screen lookup by QID or CVE
   qualys gui
@@ -123,7 +127,22 @@ Examples:
   # Another profile, raw XML of every page
   qualys hosts --profile eu --qid 6600963 --raw
 
-Exactly one of --qid or --cve is required.";
+  # Status mode: severity 4 and 5 summary for the last 90 days (New,
+  # Re-opened, Fixed, still not patched, fix rate, days to fix, growth %)
+  qualys hosts --status
+
+  # Weekly trend tables and sparklines, explicit defaults
+  qualys hosts --status --sev 4,5 --days 90 --trend
+
+  # Severity 5 only over 30 days, as JSON for scripts
+  qualys hosts --status --sev 5 --days 30 --json
+
+  # All severities over a year, weekly trend, one IP range
+  qualys hosts --status --sev 1,2,3,4,5 --days 365 --trend --ips 192.0.2.1-192.0.2.254
+
+Exactly one of --qid, --cve or --status (with no value) is required.
+--status with a value (for example --status Fixed) filters --qid or --cve.
+--sev, --days, --trend and --json work only in status mode.";
 
 const GUI_EXAMPLES: &str = "\
 Examples:
@@ -149,7 +168,6 @@ struct GuiCmd {
 }
 
 #[derive(ClapArgs)]
-#[command(group(clap::ArgGroup::new("target").required(true).args(["qid", "cve"])))]
 struct HostsCmd {
     /// QID or comma separated QIDs (repeatable, at most 100 per call)
     #[arg(long, value_name = "QID[,QID...]", conflicts_with = "cve")]
@@ -158,9 +176,23 @@ struct HostsCmd {
     /// the Knowledge Base; the resolved QIDs must fit in one call (at most 100)
     #[arg(long, value_name = "CVE[,CVE...]", conflicts_with = "qid")]
     cve: Vec<String>,
-    /// Detection status list: New, Active, Re-Opened, Fixed (default New,Active,Re-Opened)
-    #[arg(long, value_name = "STATUS[,STATUS...]")]
-    status: Option<String>,
+    /// With --qid or --cve: detection status list New, Active, Re-Opened,
+    /// Fixed (default New,Active,Re-Opened). On its own, with no value:
+    /// status trend mode (see --sev, --days, --trend, --json)
+    #[arg(long, value_name = "STATUS[,STATUS...]", num_args = 0..=1)]
+    status: Option<Option<String>>,
+    /// Status mode: severities to report, 1 to 5, comma separated (default 4,5)
+    #[arg(long, value_name = "SEV[,SEV...]", requires = "status")]
+    sev: Option<String>,
+    /// Status mode: window length in days ending now, 1 to 3650 (default 90)
+    #[arg(long, value_name = "N", requires = "status")]
+    days: Option<u32>,
+    /// Status mode: add weekly tables and a sparkline per severity
+    #[arg(long, requires = "status")]
+    trend: bool,
+    /// Status mode: print the figures as JSON instead of text
+    #[arg(long, requires = "status", conflicts_with = "raw")]
+    json: bool,
     /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
     #[arg(long)]
     limit: Option<u32>,
@@ -364,7 +396,51 @@ fn run_gui(g: GuiCmd) -> ExitCode {
     }
 }
 
+/// Decide the hosts mode and reject conflicting flags with a clap style
+/// error (exit 2). Ok(true) is status trend mode, Ok(false) list mode.
+fn hosts_mode(h: &HostsCmd) -> Result<bool, (clap::error::ErrorKind, String)> {
+    use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
+    let target = !h.qid.is_empty() || !h.cve.is_empty();
+    let trend_only = h.sev.is_some() || h.days.is_some() || h.trend || h.json;
+    match (&h.status, target) {
+        (Some(None), true) => Err((
+            ArgumentConflict,
+            "--status with no value starts status trend mode and cannot be used with --qid or --cve; to filter --qid or --cve by status give a list, for example --status Fixed".into(),
+        )),
+        (Some(Some(_)), false) => Err((
+            MissingRequiredArgument,
+            "--status with a value filters --qid or --cve, so one of them is required; for the severity trend use --status with no value, for example: qualys hosts --status --sev 4,5 --trend".into(),
+        )),
+        (None, false) => Err((
+            MissingRequiredArgument,
+            "the following required arguments were not provided: one of --qid <QID[,QID...]>, --cve <CVE[,CVE...]> or --status".into(),
+        )),
+        (Some(Some(_)), true) if trend_only => Err((
+            ArgumentConflict,
+            "--sev, --days, --trend and --json work only in status mode (--status with no value) and cannot be used with --qid or --cve".into(),
+        )),
+        (Some(None), false) if h.raw => Err((
+            ArgumentConflict,
+            "--raw cannot be used with status mode; use --json for machine output".into(),
+        )),
+        (Some(None), false) => Ok(true),
+        _ => Ok(false),
+    }
+}
+
 fn run_hosts(h: HostsCmd) -> ExitCode {
+    let trend_mode = match hosts_mode(&h) {
+        Ok(m) => m,
+        Err((kind, msg)) => {
+            let mut cmd = Cli::command();
+            cmd.build();
+            let sub = cmd
+                .find_subcommand_mut("hosts")
+                .expect("hosts exists")
+                .clone();
+            sub.bin_name("qualys hosts").error(kind, msg).exit();
+        }
+    };
     let config_path = match config::default_config_path() {
         Ok(p) => p,
         Err(e) => {
@@ -385,18 +461,37 @@ fn run_hosts(h: HostsCmd) -> ExitCode {
         fetch: &fetch,
         out: &mut out,
     };
+    let kb_fetch = |s: &config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, f)
+    };
+    if trend_mode {
+        let args = trend::Args {
+            profile: h.profile,
+            sev: h.sev,
+            days: h.days,
+            trend: h.trend,
+            json: h.json,
+            limit: h.limit,
+            ips: h.ips,
+            ids: h.ids,
+        };
+        return match trend::run(&args, &mut ctx, &kb_fetch, trend::now_unix()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let args = hosts::Args {
         profile: h.profile,
         qids: h.qid,
         cves: h.cve,
-        status: h.status,
+        status: h.status.flatten(),
         limit: h.limit,
         ips: h.ips,
         ids: h.ids,
         raw: h.raw,
-    };
-    let kb_fetch = |s: &config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
-        conntest::post_form(&s.url, s, u, p, f)
     };
     match hosts::run(&args, &mut ctx, &kb_fetch) {
         Ok(()) => ExitCode::SUCCESS,
