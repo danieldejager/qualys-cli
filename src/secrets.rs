@@ -1,6 +1,7 @@
 //! OS secret storage behind a trait, so tests use an in-memory fake.
 
-pub const SERVICE: &str = "qualys-cli";
+/// Keystore service name; the same as the app directory name.
+pub const SERVICE: &str = crate::config::APP_NAME;
 
 #[derive(Debug)]
 pub enum SecretError {

@@ -288,3 +288,30 @@ Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel 
 - E writes `qid-<QID>-hosts.csv` in the current directory with IP, HOSTNAME, OS, LAST_DETECTED, STATUS and HOST_ID. An existing file is never overwritten: `-1`, `-2` and so on are added. Fields are quoted, and values starting with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe (OWASP CSV injection guidance). The file holds host data, so treat it as sensitive.
 - Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic.
 - Severity labels on screen: 1 MINIMAL, 2 LOW, 3 MEDIUM, 4 HIGH, 5 CRITICAL.
+
+## Uninstall: `qualys uninstall` and `qualys logout`
+
+What the CLI stores on a computer:
+
+| Item | Where |
+|---|---|
+| Password per profile | OS keystore, service `qualys-cli`, account = profile name (Windows Credential Manager, macOS Keychain, Linux Secret Service) |
+| Settings (no secrets) | `config.toml` in the config directory: Linux `~/.config/qualys-cli/`, macOS `~/Library/Application Support/qualys-cli/`, Windows `%APPDATA%\qualys-cli\config\` |
+| Cache | None on disk today (the KB lookup cache lives in memory for one run). Uninstall still removes the cache and data directories if they exist: Linux `~/.cache/qualys-cli` and `~/.local/share/qualys-cli`, macOS `~/Library/Caches/qualys-cli`, Windows `%LOCALAPPDATA%\qualys-cli` |
+| CSV exports from `qualys gui` | Wherever you saved them; not removed |
+
+```
+qualys uninstall --dry-run   # list only, change nothing
+qualys uninstall             # list, ask y/N, remove
+qualys uninstall --yes       # no prompt (required when not in a terminal)
+qualys logout                # remove stored credentials only, no prompt
+qualys logout --dry-run
+```
+
+Keystores cannot be listed, so the CLI checks the account of every profile in `config.toml`, the `default` profile and `QUALYS_PROFILE`. Secret values are never shown. Uninstall continues past an item it cannot remove and exits 1 with a summary; a second run prints "Nothing to remove". Without a terminal and without `--yes` it refuses (exit 2) before touching anything.
+
+Logout does not prompt because it removes only credentials that `qualys configure` can store again.
+
+The program itself is never deleted. Uninstall prints the command for your platform, for example `rm '/usr/local/bin/qualys'`, or on Windows `Remove-Item -LiteralPath 'C:\Tools\qualys.exe'` run from PowerShell after the command has exited (a running .exe is locked). Also remove any PATH entry you added.
+
+On Linux without a Secret Service daemon (headless servers) the keystore cannot be checked; uninstall lists it as "could not check", removes the files and exits 1. A password given only through `QUALYS_PASSWORD` is not stored, so unset it in your shell.

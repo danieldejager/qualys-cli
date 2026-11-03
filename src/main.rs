@@ -9,6 +9,7 @@ mod hosts;
 mod kb;
 mod secrets;
 mod trend;
+mod uninstall;
 
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
@@ -40,6 +41,12 @@ enum Command {
     /// Full-screen lookup by QID or CVE: details, affected hosts, CSV export
     #[command(after_long_help = GUI_EXAMPLES)]
     Gui(GuiCmd),
+    /// Remove stored credentials, config and cache from this computer
+    #[command(after_long_help = UNINSTALL_EXAMPLES)]
+    Uninstall(UninstallCmd),
+    /// Remove only the stored credentials (keeps config and cache)
+    #[command(after_long_help = LOGOUT_EXAMPLES)]
+    Logout(LogoutCmd),
 }
 
 const TOP_EXAMPLES: &str = "\
@@ -58,6 +65,10 @@ Examples:
 
   # Severity 4 and 5 trend over the last 90 days by status
   qualys hosts --status --sev 4,5 --days 90 --trend
+
+  # Remove stored credentials only, or everything the CLI stores
+  qualys logout
+  qualys uninstall --dry-run
 
   # Full-screen lookup by QID or CVE
   qualys gui
@@ -162,6 +173,92 @@ Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
 / or S new search; E export the hosts to qid-<QID>-hosts.csv in the
 current directory (never overwrites, adds -1, -2 ...); Q quits.
 Needs an interactive terminal of at least 80x24.";
+
+const UNINSTALL_EXAMPLES: &str = "\
+Examples:
+  # List what would be removed, change nothing
+  qualys uninstall --dry-run
+
+  # Remove everything after a y/N prompt
+  qualys uninstall
+
+  # Remove everything without a prompt (needed in scripts and pipes)
+  qualys uninstall --yes
+
+Removes every keystore entry (service qualys-cli, one account per profile),
+the config directory and any cache or data directory. It never deletes the
+program itself; it prints the command to do that. Exit 0 when done or
+nothing to remove, 1 if any item could not be removed, 2 on bad usage.";
+
+const LOGOUT_EXAMPLES: &str = "\
+Examples:
+  # Show which stored credentials would be removed
+  qualys logout --dry-run
+
+  # Remove the stored credentials of every profile (no prompt)
+  qualys logout
+
+Only keystore entries are removed; config.toml stays, so qualys configure
+can store a password again. Logout does not prompt because nothing else is
+touched; --yes is accepted for scripts.";
+
+#[derive(ClapArgs)]
+struct UninstallCmd {
+    /// List what would be removed and change nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// Do not ask for confirmation (required when not in a terminal)
+    #[arg(long, short = 'y')]
+    yes: bool,
+}
+
+#[derive(ClapArgs)]
+struct LogoutCmd {
+    /// List the stored credentials that would be removed, change nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// Accepted for scripts; logout never prompts
+    #[arg(long, short = 'y')]
+    yes: bool,
+}
+
+fn run_remove(mode: uninstall::Mode, dry_run: bool, yes: bool) -> ExitCode {
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let mut confirm = |q: &str| {
+        eprint!("{q}");
+        let _ = io::Write::flush(&mut io::stderr());
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).is_ok()
+            && matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    };
+    let mut ctx = uninstall::Ctx {
+        config_path,
+        state_dirs: config::state_dirs(),
+        env: &env,
+        store: &store,
+        out: &mut out,
+        is_tty: io::stdin().is_terminal(),
+        confirm: &mut confirm,
+        exe: std::env::current_exe().ok(),
+    };
+    match uninstall::run(mode, &uninstall::Args { dry_run, yes }, &mut ctx) {
+        Ok(uninstall::Outcome::Done) | Ok(uninstall::Outcome::Cancelled) => ExitCode::SUCCESS,
+        Ok(uninstall::Outcome::Failed(_)) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
 
 #[derive(ClapArgs)]
 struct GuiCmd {
@@ -310,6 +407,8 @@ fn main() -> ExitCode {
         Command::Kb(k) => return run_kb(k),
         Command::Hosts(h) => return run_hosts(h),
         Command::Gui(g) => return run_gui(g),
+        Command::Uninstall(u) => return run_remove(uninstall::Mode::Uninstall, u.dry_run, u.yes),
+        Command::Logout(l) => return run_remove(uninstall::Mode::Logout, l.dry_run, l.yes),
     };
     let any_value_flag = c.url.is_some() || c.username.is_some() || c.password_stdin;
     let interactive = io::stdin().is_terminal() && !any_value_flag;
