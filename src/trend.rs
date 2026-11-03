@@ -671,6 +671,9 @@ pub fn trend_form(sevs: &[u8], limit: u32) -> Vec<(&'static str, String)> {
         ("severities", list.join(",")),
         ("status", ALL_STATUSES.into()),
         ("show_reopened_info", "1".into()),
+        // Results text is large and unused; leaving it out shrinks pages.
+        ("show_results", "0".into()),
+        ("output_format", "XML".into()),
         ("truncation_limit", limit.to_string()),
     ]
 }
@@ -735,6 +738,16 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher, now: i64) -> Resu
         form.push(("ids", ids.clone()));
     }
     let got = hosts::collect(ctx.fetch, &settings, &username, &password, &form, None)?;
+    if got.empty {
+        let w = |e: std::io::Error| format!("output error: {e}");
+        return ctx
+            .out
+            .write_all(
+                b"No detections returned: the API answered with an empty body (HTTP 200 or 204).\n\
+                  Rerun with --verbose to see the request, or narrow with --ips or --ids.\n",
+            )
+            .map_err(w);
+    }
     let missing = qids_without_severity(&got.hosts);
     let mut cache = HashMap::new();
     if !missing.is_empty() {
@@ -1095,9 +1108,20 @@ mod tests {
         a: &Args,
         replies: Vec<(u16, String)>,
     ) -> (Result<(), String>, String, Vec<String>) {
+        let typed = replies
+            .into_iter()
+            .map(|(s, b)| (s, "text/xml".to_string(), b))
+            .collect();
+        run_mock_typed(a, typed)
+    }
+
+    fn run_mock_typed(
+        a: &Args,
+        replies: Vec<(u16, String, String)>,
+    ) -> (Result<(), String>, String, Vec<String>) {
         let (_d, path, store) = setup();
         let n = replies.len();
-        let (base, rx) = mock::serve_seq(replies);
+        let (base, rx) = mock::serve_typed(replies);
         let b2 = base.clone();
         let det = move |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
             conntest::post_form_to(&base, DETECTION_PATH, s, u, p, f)
@@ -1139,7 +1163,7 @@ mod tests {
         assert_eq!(reqs.len(), 2);
         assert!(reqs[0].starts_with("POST /api/2.0/fo/asset/host/vm/detection/ HTTP/1.1"));
         assert!(
-            reqs[0].ends_with("\r\n\r\naction=list&severities=4%2C5&status=New%2CActive%2CRe-Opened%2CFixed&show_reopened_info=1&truncation_limit=1000"),
+            reqs[0].ends_with("\r\n\r\naction=list&severities=4%2C5&status=New%2CActive%2CRe-Opened%2CFixed&show_reopened_info=1&show_results=0&output_format=XML&truncation_limit=1000"),
             "{}",
             reqs[0]
         );
@@ -1151,6 +1175,68 @@ mod tests {
                 .push("Note: 1 detection(s) skipped: missing or invalid STATUS, FIRST_FOUND_DATETIME or severity.".into());
             render_text(&r, true)
         });
+    }
+
+    #[test]
+    fn empty_body_is_no_detections_not_a_crash() {
+        for status in [200u16, 204] {
+            let (res, out, reqs) = run_mock(&Args::default(), vec![(status, String::new())]);
+            res.unwrap();
+            assert_eq!(reqs.len(), 1);
+            assert!(out.starts_with("No detections returned"), "{out}");
+        }
+    }
+
+    #[test]
+    fn simple_return_error_shows_code_and_text() {
+        let body = include_str!("testdata/simple_return_error_synthetic.xml");
+        // As a 200 page and as a 409 with the envelope.
+        for status in [200u16, 409] {
+            let (res, out, _) = run_mock(&Args::default(), vec![(status, body.to_string())]);
+            let e = res.unwrap_err();
+            assert!(e.contains("Qualys API error 1905"), "{status}: {e}");
+            assert!(e.contains("invalid value"), "{e}");
+            assert!(out.is_empty());
+        }
+    }
+
+    #[test]
+    fn html_page_is_described() {
+        let body = format!("<html><body>Service unavailable {PW}</body></html>");
+        for status in [200u16, 502] {
+            let (res, _, _) = run_mock_typed(
+                &Args::default(),
+                vec![(status, "text/html".into(), body.clone())],
+            );
+            let e = res.unwrap_err();
+            assert!(e.contains(&format!("HTTP {status}")), "{e}");
+            assert!(e.contains("content type text/html"), "{e}");
+            assert!(
+                e.contains(&format!("body length {}", body.len() - PW.len() + 10)),
+                "{e}"
+            );
+            assert!(e.contains("Service unavailable"), "{e}");
+            assert!(!e.contains(PW), "{e}");
+        }
+    }
+
+    #[test]
+    fn empty_second_page_ends_paging() {
+        let page1 = FIXTURE.replace(
+            "</RESPONSE>",
+            "<WARNING><CODE>1980</CODE><TEXT>more</TEXT><URL></URL></WARNING></RESPONSE>",
+        );
+        let (res, out, reqs) = run_mock(
+            &Args::default(),
+            vec![
+                (200, page1),
+                (200, String::new()),
+                (200, KB_FIXTURE.to_string()),
+            ],
+        );
+        res.unwrap();
+        assert!(reqs.len() >= 2);
+        assert!(out.contains("SUMMARY"), "{out}");
     }
 
     #[test]

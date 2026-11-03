@@ -198,10 +198,13 @@ qualys hosts --status --sev 1,2,3,4,5 --days 365 --trend --ips 192.0.2.1-192.0.2
 | `--trend` | Weekly tables (week starting dates) and a sparkline per severity; without it only the SUMMARY block is printed |
 | `--json` | The same figures as JSON |
 | `--limit`, `--ips`, `--ids`, `--profile` | As for `qualys hosts` |
+| `--verbose`, `-v` | Print each request URL and form parameters (never credentials) and the response status, content type and size to stderr. Works for every `qualys hosts` mode |
 
 Validation: `--status` with no value cannot be combined with `--qid` or `--cve`; `--status Fixed` (a value) needs `--qid` or `--cve`; `--sev`, `--days`, `--trend` and `--json` need status mode; `--raw` is not available in status mode. All of these exit 2 with a clear message.
 
-Data: one Host List Detection query (`severities=<list>`, `status=New,Active,Re-Opened,Fixed`, `show_reopened_info=1`, same safe paging and caps as `qualys hosts`). Per detection it uses `FIRST_FOUND_DATETIME`, `LAST_FOUND_DATETIME`, `LAST_FIXED_DATETIME`, `LAST_REOPENED_DATETIME`, `STATUS`, `QID` and `SEVERITY`. A detection without `SEVERITY` gets it from the Knowledge Base (one lookup per QID per run).
+Data: one Host List Detection query (`severities=<list>`, `status=New,Active,Re-Opened,Fixed`, `show_reopened_info=1`, `show_results=0`, `output_format=XML`, same safe paging and caps as `qualys hosts`). Per detection it uses `FIRST_FOUND_DATETIME`, `LAST_FOUND_DATETIME`, `LAST_FIXED_DATETIME`, `LAST_REOPENED_DATETIME`, `STATUS`, `QID` and `SEVERITY`. A detection without `SEVERITY` gets it from the Knowledge Base (one lookup per QID per run).
+
+Troubleshooting: a failed or odd response is reported with its HTTP status, content type, body length and the first 200 characters of the body (password scrubbed; headers never shown). A Qualys `SIMPLE_RETURN` error shows its CODE and TEXT. An empty body with HTTP 200 or 204 prints "No detections returned" instead of failing. A body that could not be read (for example the request timeout of 60 seconds ran out while a large response was streaming) is now reported as such; raise it with `QUALYS_TIMEOUT=300` or narrow with `--ips` or `--ids`.
 
 How the figures are computed, for the window [now minus N days, now]:
 

@@ -96,6 +96,7 @@ fn hosts_help_has_status_mode_flags_and_examples() {
             "--days <N>",
             "--trend",
             "--json",
+            "--verbose",
         ] {
             assert!(out.contains(flag), "{form:?} lacks {flag}\n{out}");
         }

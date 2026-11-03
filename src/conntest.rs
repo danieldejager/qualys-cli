@@ -4,7 +4,42 @@
 //! The Authorization header and password are never logged or printed.
 
 use crate::config::Settings;
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+static VERBOSE: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// Per thread, so parallel requests (and tests) never mix them up.
+    static LAST_CONTENT_TYPE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Turn on request logging to stderr (URL and form parameters only; the
+/// Authorization header and password are never printed).
+pub fn set_verbose(on: bool) {
+    VERBOSE.store(on, Ordering::Relaxed);
+}
+
+/// Content-Type of the most recent response read by [`post_form_to`].
+pub fn last_content_type() -> String {
+    LAST_CONTENT_TYPE
+        .with(|c| c.borrow().clone())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// One line describing a response for error messages: status, content
+/// type, body length and the first 200 characters of the body (scrubbed by
+/// the caller). Never includes request headers or credentials.
+pub fn describe_response(status: u16, body: &str) -> String {
+    let snippet: String = body.chars().take(200).collect();
+    let snippet = snippet.replace(['\r', '\n'], " ");
+    format!(
+        "HTTP {status}, content type {}, body length {} bytes, body starts: {:?}",
+        last_content_type(),
+        body.len(),
+        snippet.trim()
+    )
+}
 
 pub const KB_PATH: &str = "/api/2.0/fo/knowledge_base/vuln/";
 /// Host List Detection endpoint used by `qualys hosts`.
@@ -43,7 +78,7 @@ impl std::fmt::Display for TestError {
 /// Map an HTTP status to the test outcome.
 pub fn map_status(status: u16) -> Result<(), TestError> {
     match status {
-        200 => Ok(()),
+        200 | 204 => Ok(()),
         401 => Err(TestError::AuthFailed),
         403 => Err(TestError::Forbidden),
         429 => Err(TestError::RateLimited),
@@ -119,6 +154,10 @@ pub fn post_form_to(
     }
     let agent: ureq::Agent = cfg.build().into();
     let url = format!("{}{}", base_url.trim_end_matches('/'), path);
+    if VERBOSE.load(Ordering::Relaxed) {
+        let params: Vec<String> = form.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        eprintln!("debug: POST {url} form: {}", scrub(params.join("&")));
+    }
     let auth = format!(
         "Basic {}",
         base64(format!("{username}:{password}").as_bytes())
@@ -130,12 +169,33 @@ pub fn post_form_to(
         .send_form(form.iter().copied())
         .map_err(|e| TestError::Network(scrub(e.to_string())))?;
     let status = resp.status().as_u16();
-    let body = resp
+    let ctype = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    LAST_CONTENT_TYPE.with(|c| *c.borrow_mut() = ctype.clone());
+    // Read bytes, not a string: a read error (timeout, size cap, dropped
+    // connection) must be reported, never turned into an empty body.
+    let bytes = resp
         .body_mut()
         .with_config()
         .limit(MAX_BODY_BYTES)
-        .read_to_string()
-        .unwrap_or_default();
+        .read_to_vec()
+        .map_err(|e| {
+            TestError::Network(scrub(format!(
+                "HTTP {status} received but reading the response body failed: {e} \
+                 (if this is a timeout, raise it with QUALYS_TIMEOUT=300 or narrow with --ips or --ids)"
+            )))
+        })?;
+    if VERBOSE.load(Ordering::Relaxed) {
+        eprintln!(
+            "debug: HTTP {status}, content type {}, {} bytes",
+            ctype.as_deref().unwrap_or("unknown"),
+            bytes.len()
+        );
+    }
+    let body = String::from_utf8_lossy(&bytes).into_owned();
     Ok((status, scrub(body)))
 }
 
@@ -190,11 +250,21 @@ pub mod mock {
     /// Serves one connection per entry in `replies`, in order. Each raw
     /// request is sent on the receiver.
     pub fn serve_seq(replies: Vec<(u16, String)>) -> (String, mpsc::Receiver<String>) {
+        serve_typed(
+            replies
+                .into_iter()
+                .map(|(s, b)| (s, "text/xml".to_string(), b))
+                .collect(),
+        )
+    }
+
+    /// Like [`serve_seq`] with a Content-Type per reply.
+    pub fn serve_typed(replies: Vec<(u16, String, String)>) -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            for (status, reply_body) in replies {
+            for (status, ctype, reply_body) in replies {
                 let Ok((stream, _)) = listener.accept() else {
                     return;
                 };
@@ -219,7 +289,7 @@ pub mod mock {
                 head.push_str(&String::from_utf8_lossy(&body));
                 let mut stream = stream;
                 let reply = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
                     reply_body.len()
                 );
                 let _ = stream.write_all(reply.as_bytes());

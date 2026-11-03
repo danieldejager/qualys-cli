@@ -134,6 +134,9 @@ Examples:
   # Weekly trend tables and sparklines, explicit defaults
   qualys hosts --status --sev 4,5 --days 90 --trend
 
+  # Troubleshoot: show the request URL and response size on stderr
+  QUALYS_TIMEOUT=300 qualys hosts --status --sev 4,5 --days 90 --trend --verbose
+
   # Severity 5 only over 30 days, as JSON for scripts
   qualys hosts --status --sev 5 --days 30 --json
 
@@ -208,6 +211,10 @@ struct HostsCmd {
     /// Print the raw XML of every page instead of the parsed view
     #[arg(long)]
     raw: bool,
+    /// Print each request URL and form parameters (never credentials) and
+    /// the response status, content type and size to stderr
+    #[arg(long, short = 'v')]
+    verbose: bool,
 }
 
 #[derive(ClapArgs)]
@@ -448,6 +455,7 @@ fn run_hosts(h: HostsCmd) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    conntest::set_verbose(h.verbose);
     let env = |key: &str| std::env::var(key).ok();
     let store = secrets::KeyringStore;
     let mut out = io::stdout();

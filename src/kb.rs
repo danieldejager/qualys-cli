@@ -9,7 +9,7 @@
 //! fields are shown as blank. Tests use clearly labelled SYNTHETIC fixtures.
 
 use crate::config::{self, Overrides, Settings};
-use crate::conntest::{map_status, scrub_secret, TestError};
+use crate::conntest::{describe_response, map_status, scrub_secret, TestError};
 use crate::secrets::SecretStore;
 use std::io::Write;
 use std::path::PathBuf;
@@ -267,8 +267,9 @@ pub fn credentials(
 }
 
 /// One request through `fetch`: checks the HTTP status and scrubs the
-/// password from errors and from the body. Bodies of failed requests are
-/// never returned. Shared by `kb`, `hosts` and `gui`.
+/// password from errors and from the body. A failed request is described
+/// (status, content type, length, first 200 characters of the scrubbed
+/// body) but its body is never returned. Shared by `kb`, `hosts` and `gui`.
 pub fn post_checked(
     fetch: &Fetcher,
     settings: &Settings,
@@ -279,8 +280,19 @@ pub fn post_checked(
     let scrub = |m: String| scrub_secret(&m, password);
     let (status, body) =
         fetch(settings, username, password, form).map_err(|e| scrub(e.to_string()))?;
-    map_status(status).map_err(|e| scrub(e.to_string()))?;
-    Ok(scrub(body))
+    let body = scrub(body);
+    if let Err(e) = map_status(status) {
+        let mut msg = e.to_string();
+        if let Ok(Parsed::ApiError { code, text }) = parse(&body) {
+            msg.push_str(&format!("; Qualys API error {code}: {text}"));
+        }
+        msg.push_str(&format!(
+            "\n  response: {}",
+            describe_response(status, &body)
+        ));
+        return Err(scrub(msg));
+    }
+    Ok(body)
 }
 
 /// Validate one CVE id: CVE-YYYY-NNNN with 4 to 12 digits in the last part,
@@ -323,7 +335,9 @@ pub fn cve_vulns(
 /// Parse a KB list body into vulnerabilities; a Qualys error becomes Err.
 pub fn parse_vulns(body: &str, password: &str) -> Result<Vec<Vuln>, String> {
     let scrub = |m: String| scrub_secret(&m, password);
-    match parse(body).map_err(scrub)? {
+    let parsed = parse(body)
+        .map_err(|e| scrub(format!("{e}\n  response: {}", describe_response(200, body))))?;
+    match parsed {
         Parsed::ApiError { code, text } => Err(scrub(format!("Qualys API error {code}: {text}"))),
         Parsed::Vulns(v) => Ok(v),
     }
@@ -580,7 +594,8 @@ mod tests {
             assert_request(&req, "1");
             let e = out.result.unwrap_err();
             assert!(e.contains(want), "{status}: {e}");
-            assert!(!e.contains("<html>"));
+            assert!(!e.contains(PW), "{e}");
+            assert!(e.contains("body length"), "{e}");
             assert!(out.stdout.is_empty());
         }
     }

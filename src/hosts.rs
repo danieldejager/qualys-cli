@@ -297,6 +297,8 @@ pub struct Collected {
     pub truncated: Option<String>,
     /// Raw mode only: a page could not be parsed, so paging stopped quietly.
     pub stopped: bool,
+    /// The first page came back with HTTP 200 or 204 and an empty body.
+    pub empty: bool,
 }
 
 /// Request every page of a Host List Detection query with safe pagination
@@ -314,14 +316,22 @@ pub fn collect(
     let mut id_min: Option<u64> = None;
     let mut hosts: Vec<Host> = Vec::new();
     let mut truncated: Option<String> = None;
+    let mut empty = false;
     for page in 1..=MAX_PAGES {
         let mut form = base_form.to_vec();
         if let Some(n) = id_min {
             form.push(("id_min", n.to_string()));
         }
         let form_ref: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        // Never echo bodies of failed requests.
+        // Failed requests are described, never returned.
         let body = kb::post_checked(fetch, settings, username, password, &form_ref)?;
+        if body.trim().is_empty() {
+            // 200 or 204 with no body: treat as no (more) detections.
+            if page == 1 {
+                empty = true;
+            }
+            break;
+        }
         if let Some(sink) = raw.as_mut() {
             sink(page, &body)?;
         }
@@ -333,7 +343,12 @@ pub fn collect(
                     ..Default::default()
                 })
             }
-            Err(e) => return Err(scrub(e)),
+            Err(e) => {
+                return Err(scrub(format!(
+                    "{e}\n  response: {}",
+                    crate::conntest::describe_response(200, &body)
+                )))
+            }
         };
         let (page_hosts, next) = match parsed {
             Parsed::ApiError { code, text } => {
@@ -373,6 +388,7 @@ pub fn collect(
         hosts,
         truncated,
         stopped: false,
+        empty,
     })
 }
 
@@ -521,6 +537,7 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
         mut hosts,
         truncated,
         stopped,
+        ..
     } = collect(ctx.fetch, &settings, &username, &password, &base_form, sink)?;
     if stopped {
         return Ok(());
@@ -810,7 +827,8 @@ mod tests {
             let (out, _) = one(&args("1"), status, &leaky);
             let e = out.result.unwrap_err();
             assert!(e.contains(want), "{status}: {e}");
-            assert!(!e.contains("<html>"));
+            assert!(!e.contains(PW), "{e}");
+            assert!(e.contains("body length"), "{e}");
             assert!(out.stdout.is_empty());
         }
     }
