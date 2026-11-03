@@ -26,7 +26,7 @@ fn assert_full_help(args: &[&str]) {
     );
 }
 
-const SUBCOMMANDS: &[&str] = &["configure", "kb", "hosts", "gui"];
+const SUBCOMMANDS: &[&str] = &["configure", "kb", "hosts", "gui", "uninstall", "logout"];
 
 #[test]
 fn top_level_help_forms() {
@@ -197,4 +197,31 @@ fn gui_without_a_terminal_errors_cleanly() {
     assert!(o.stdout.is_empty(), "no screen output when not a TTY");
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("needs an interactive terminal"), "{err}");
+}
+
+#[test]
+fn uninstall_and_logout_help_and_flags() {
+    for c in ["uninstall", "logout"] {
+        for form in [&[c, "help"][..], &[c, "--help"], &["help", c]] {
+            let o = qualys(form);
+            assert!(o.status.success(), "{form:?}");
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert!(out.contains("--dry-run") && out.contains("--yes"), "{out}");
+            assert!(out.contains("Examples:"), "{out}");
+        }
+    }
+}
+
+#[test]
+fn uninstall_without_tty_or_yes_refuses() {
+    // stdin is not a terminal under the test harness; nothing is touched.
+    let o = Command::new(env!("CARGO_BIN_EXE_qualys"))
+        .arg("uninstall")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run qualys");
+    assert_eq!(o.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("pass --yes"), "{err}");
+    assert!(o.stdout.is_empty());
 }
