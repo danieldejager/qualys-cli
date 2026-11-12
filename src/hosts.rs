@@ -49,6 +49,8 @@ pub struct Args {
     pub ips: Option<String>,
     pub ids: Option<String>,
     pub raw: bool,
+    /// When set, parse errors may include a short response snippet.
+    pub verbose: bool,
 }
 
 pub fn parse_status(s: Option<&str>) -> Result<String, String> {
@@ -289,6 +291,8 @@ pub struct Collected {
     pub truncated: Option<String>,
     /// Raw mode only: a page could not be parsed, so paging stopped quietly.
     pub stopped: bool,
+    /// The first page came back with HTTP 200 or 204 and an empty body.
+    pub empty: bool,
 }
 
 /// Request every page of a Host List Detection query with safe pagination
@@ -306,14 +310,22 @@ pub fn collect(
     let mut id_min: Option<u64> = None;
     let mut hosts: Vec<Host> = Vec::new();
     let mut truncated: Option<String> = None;
+    let mut empty = false;
     for page in 1..=MAX_PAGES {
         let mut form = base_form.to_vec();
         if let Some(n) = id_min {
             form.push(("id_min", n.to_string()));
         }
         let form_ref: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        // Never echo bodies of failed requests.
+        // Failed requests are described, never returned.
         let body = kb::post_checked(fetch, settings, username, password, &form_ref)?;
+        if body.trim().is_empty() {
+            // 200 or 204 with no body: no (more) detections. Do not parse it.
+            if page == 1 {
+                empty = true;
+            }
+            break;
+        }
         if let Some(sink) = raw.as_mut() {
             sink(page, &body)?;
         }
@@ -325,7 +337,7 @@ pub fn collect(
                     ..Default::default()
                 })
             }
-            Err(e) => return Err(scrub(e)),
+            Err(e) => return Err(scrub(crate::conntest::with_response_detail(e, 200, &body))),
         };
         let (page_hosts, next) = match parsed {
             Parsed::ApiError { code, text } => {
@@ -365,6 +377,7 @@ pub fn collect(
         hosts,
         truncated,
         stopped: false,
+        empty,
     })
 }
 
@@ -482,6 +495,7 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
         ctx.env,
         ctx.store,
     )?;
+    crate::conntest::set_verbose(args.verbose);
     if let Some(cves) = &cves {
         let (resolved, lines) = resolve_cves(kb_fetch, &settings, &username, &password, cves)?;
         for l in lines {
@@ -513,7 +527,17 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
         mut hosts,
         truncated,
         stopped,
+        empty,
     } = collect(ctx.fetch, &settings, &username, &password, &base_form, sink)?;
+    if empty {
+        writeln!(
+            ctx.out,
+            "No detections returned: the API answered with an empty body (HTTP 200 or 204)."
+        )
+        .map_err(w)?;
+        writeln!(ctx.out, "Rerun with --verbose to see the request.").map_err(w)?;
+        return Ok(());
+    }
     if stopped {
         return Ok(());
     }
@@ -1112,5 +1136,21 @@ mod tests {
         let (out, reqs) = against_mock_cve(&cve_args("CVE-2099-0001"), vec![(200, API_ERR.into())]);
         assert_eq!(reqs.len(), 1);
         assert!(out.result.unwrap_err().contains("Qualys API error 1905"));
+    }
+
+    #[test]
+    fn empty_body_is_not_a_parse_error() {
+        for status in [200u16, 204] {
+            let (out, _) = one(&args("900001"), status, "");
+            out.result.unwrap();
+            assert!(
+                out.stdout.contains("empty body"),
+                "{status}: {}",
+                out.stdout
+            );
+            assert!(!out.stdout.contains("could not parse"), "{}", out.stdout);
+            assert!(!out.stdout.contains("root node"), "{}", out.stdout);
+            assert!(!out.stdout.contains("body starts"), "{}", out.stdout);
+        }
     }
 }

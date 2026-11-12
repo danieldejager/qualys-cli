@@ -94,7 +94,10 @@ Examples:
   qualys kb --list --qid 6600963
 
   # Another profile, raw XML response
-  qualys kb --profile eu --qid 6600963 --raw";
+  qualys kb --profile eu --qid 6600963 --raw
+
+  # Show the request URL and response size on stderr (never the password)
+  qualys kb --qid 6600963 --verbose";
 
 const HOSTS_EXAMPLES: &str = "\
 Examples:
@@ -122,6 +125,9 @@ Examples:
 
   # Another profile, raw XML of every page
   qualys hosts --profile eu --qid 6600963 --raw
+
+  # Show the request URL and response size on stderr (never the password)
+  qualys hosts --qid 6600963 --verbose
 
 Exactly one of --qid or --cve is required.";
 
@@ -176,6 +182,11 @@ struct HostsCmd {
     /// Print the raw XML of every page instead of the parsed view
     #[arg(long)]
     raw: bool,
+    /// Print each request URL and form parameters (never credentials) and
+    /// the response status, content type and size to stderr. Parse errors
+    /// then include a short response snippet.
+    #[arg(long, short = 'v')]
+    verbose: bool,
 }
 
 #[derive(ClapArgs)]
@@ -192,6 +203,11 @@ struct KbCmd {
     /// Print the raw XML response instead of the parsed view
     #[arg(long)]
     raw: bool,
+    /// Print the request URL and form parameters (never credentials) and the
+    /// response status, content type and size to stderr. Parse errors then
+    /// include a short response snippet.
+    #[arg(long, short = 'v')]
+    verbose: bool,
 }
 
 #[derive(ClapArgs)]
@@ -344,6 +360,7 @@ fn run_kb(k: KbCmd) -> ExitCode {
         profile: k.profile,
         qids: k.qid,
         raw: k.raw,
+        verbose: k.verbose,
     };
     match kb::run(&args, &mut ctx) {
         Ok(()) => ExitCode::SUCCESS,
@@ -394,6 +411,7 @@ fn run_hosts(h: HostsCmd) -> ExitCode {
         ips: h.ips,
         ids: h.ids,
         raw: h.raw,
+        verbose: h.verbose,
     };
     let kb_fetch = |s: &config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
         conntest::post_form(&s.url, s, u, p, f)

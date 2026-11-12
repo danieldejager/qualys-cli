@@ -4,7 +4,55 @@
 //! The Authorization header and password are never logged or printed.
 
 use crate::config::Settings;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
+
+thread_local! {
+    /// Per thread, so tests that run in parallel never change each other's flag.
+    static VERBOSE: Cell<bool> = const { Cell::new(false) };
+    /// Content-Type of the most recent response read by [`post_form_to`].
+    static LAST_CONTENT_TYPE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Turn on request logging to stderr (URL and form parameters only; the
+/// Authorization header and password are never printed). Body snippets in
+/// error text are included only while this is on.
+pub fn set_verbose(on: bool) {
+    VERBOSE.set(on);
+}
+
+pub fn verbose() -> bool {
+    VERBOSE.get()
+}
+
+/// Content-Type of the most recent response read on this thread.
+pub fn last_content_type() -> String {
+    LAST_CONTENT_TYPE
+        .with(|c| c.borrow().clone())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// One line describing a response: status, content type, body length and the
+/// first 200 characters of the body. Never includes request headers.
+pub fn describe_response(status: u16, body: &str) -> String {
+    let snippet: String = body.chars().take(200).collect();
+    let snippet = snippet.replace(['\r', '\n'], " ");
+    format!(
+        "HTTP {status}, content type {}, body length {} bytes, body starts: {:?}",
+        last_content_type(),
+        body.len(),
+        snippet.trim()
+    )
+}
+
+/// Append [`describe_response`] only when [`verbose`] is on, so a host list
+/// never lands in a default error message.
+pub fn with_response_detail(msg: String, status: u16, body: &str) -> String {
+    if !verbose() {
+        return msg;
+    }
+    format!("{msg}\n  response: {}", describe_response(status, body))
+}
 
 pub const KB_PATH: &str = "/api/2.0/fo/knowledge_base/vuln/";
 /// Host List Detection endpoint used by `qualys hosts`.
@@ -43,7 +91,7 @@ impl std::fmt::Display for TestError {
 /// Map an HTTP status to the test outcome.
 pub fn map_status(status: u16) -> Result<(), TestError> {
     match status {
-        200 => Ok(()),
+        200 | 204 => Ok(()),
         401 => Err(TestError::AuthFailed),
         403 => Err(TestError::Forbidden),
         429 => Err(TestError::RateLimited),
@@ -119,6 +167,10 @@ pub fn post_form_to(
     }
     let agent: ureq::Agent = cfg.build().into();
     let url = format!("{}{}", base_url.trim_end_matches('/'), path);
+    if verbose() {
+        let params: Vec<String> = form.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        eprintln!("debug: POST {url} form: {}", scrub(params.join("&")));
+    }
     let auth = format!(
         "Basic {}",
         base64(format!("{username}:{password}").as_bytes())
@@ -130,12 +182,34 @@ pub fn post_form_to(
         .send_form(form.iter().copied())
         .map_err(|e| TestError::Network(scrub(e.to_string())))?;
     let status = resp.status().as_u16();
-    let body = resp
+    let ctype = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    LAST_CONTENT_TYPE.with(|c| *c.borrow_mut() = ctype.clone());
+    // Read bytes, not a string: a read error (timeout, size cap, dropped
+    // connection) must be reported, never turned into an empty body that
+    // later looks like a parse failure.
+    let bytes = resp
         .body_mut()
         .with_config()
         .limit(MAX_BODY_BYTES)
-        .read_to_string()
-        .unwrap_or_default();
+        .read_to_vec()
+        .map_err(|e| {
+            TestError::Network(scrub(format!(
+                "HTTP {status} received but reading the response body failed: {e} \
+                 (if this is a timeout, raise it with QUALYS_TIMEOUT=300 or narrow with --ips or --ids)"
+            )))
+        })?;
+    if verbose() {
+        eprintln!(
+            "debug: HTTP {status}, content type {}, {} bytes",
+            ctype.as_deref().unwrap_or("unknown"),
+            bytes.len()
+        );
+    }
+    let body = String::from_utf8_lossy(&bytes).into_owned();
     Ok((status, scrub(body)))
 }
 
@@ -228,6 +302,22 @@ pub mod mock {
         });
         (format!("http://{addr}"), rx)
     }
+
+    /// Advertises a body and then closes, so the client sees a short read.
+    pub fn serve_short_body() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = [0u8; 8192];
+            let _ = stream.read(&mut buf);
+            let reply = b"HTTP/1.1 200 X\r\nContent-Type: text/xml\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(reply);
+        });
+        format!("http://{addr}")
+    }
 }
 
 #[cfg(test)]
@@ -263,6 +353,7 @@ mod tests {
     fn status_mapping_against_mock_server() {
         let cases = [
             (200, Ok(())),
+            (204, Ok(())),
             (401, Err(TestError::AuthFailed)),
             (403, Err(TestError::Forbidden)),
             (429, Err(TestError::RateLimited)),
@@ -291,6 +382,37 @@ mod tests {
             // Password travels only base64 encoded in the header, never plain.
             assert!(!req.contains(PW));
         }
+    }
+
+    #[test]
+    fn short_read_is_a_read_error_not_a_parse_error() {
+        let base = mock::serve_short_body();
+        let err = post_form(&base, &settings(), "alice", PW, &[("action", "list")])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("reading the response body failed"), "{err}");
+        assert!(!err.contains("could not parse"), "{err}");
+        assert!(!err.contains("root node"), "{err}");
+        assert!(!err.contains(PW), "{err}");
+    }
+
+    #[test]
+    fn response_detail_is_hidden_unless_verbose() {
+        struct Quiet;
+        impl Drop for Quiet {
+            fn drop(&mut self) {
+                set_verbose(false);
+            }
+        }
+        let _quiet = Quiet;
+        let body = "<html>not xml</html>";
+        set_verbose(false);
+        assert_eq!(with_response_detail("bad".into(), 200, body), "bad");
+        set_verbose(true);
+        let detailed = with_response_detail("bad".into(), 200, body);
+        assert!(detailed.contains("body length"), "{detailed}");
+        assert!(detailed.contains("<html>"), "{detailed}");
+        assert!(!detailed.contains(PW));
     }
 
     #[test]
