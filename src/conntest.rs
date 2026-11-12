@@ -264,11 +264,21 @@ pub mod mock {
     /// Serves one connection per entry in `replies`, in order. Each raw
     /// request is sent on the receiver.
     pub fn serve_seq(replies: Vec<(u16, String)>) -> (String, mpsc::Receiver<String>) {
+        serve_typed(
+            replies
+                .into_iter()
+                .map(|(s, b)| (s, "text/xml".to_string(), b))
+                .collect(),
+        )
+    }
+
+    /// Like [`serve_seq`] with a Content-Type per reply.
+    pub fn serve_typed(replies: Vec<(u16, String, String)>) -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            for (status, reply_body) in replies {
+            for (status, ctype, reply_body) in replies {
                 let Ok((stream, _)) = listener.accept() else {
                     return;
                 };
@@ -293,7 +303,7 @@ pub mod mock {
                 head.push_str(&String::from_utf8_lossy(&body));
                 let mut stream = stream;
                 let reply = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
                     reply_body.len()
                 );
                 let _ = stream.write_all(reply.as_bytes());
