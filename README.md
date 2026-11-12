@@ -29,6 +29,16 @@ All hosts and CVEs shown in the mockups under `docs/design/` are example data on
 
 Every command and subcommand must support help in all forms (`qualys help <cmd>`, `qualys <cmd> help`, `qualys <cmd> --help` and `-h`) from the day it is added, and its long help must end with an `Examples:` section of realistic, copy-paste commands that use only options that exist. This is enforced by tests: `every_command_has_examples` walks the whole command tree and fails if any command lacks examples, `every_example_parses` checks each example against the real CLI definition, and `tests/help.rs` checks every help form exits 0 and prints Usage plus Examples. When you add a command, add it to `SUBCOMMANDS` in `tests/help.rs` and give it an `after_long_help` examples block.
 
+## Exit codes
+
+Data and help go to stdout. Errors go to stderr and start with `error:`.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success. This includes a host list with no hosts, an empty detection body, and `qualys uninstall` when you decline the prompt. |
+| 1 | Operational failure: authentication, HTTP errors, a QID or CVE that was not found, network and TLS errors, a bad value such as an invalid QID, and a partial uninstall. |
+| 2 | Usage. Clap reports an unknown flag or a missing required flag. `qualys uninstall` also exits 2 when it is not on a terminal and `--yes` was not passed, and it does so before deleting anything. |
+
 ## Build and configure
 
 Requires a Rust toolchain (stable). On Linux, Secret Service support needs the D-Bus development files (`sudo apt install libdbus-1-dev pkg-config` on Ubuntu).
