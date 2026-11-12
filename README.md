@@ -233,7 +233,7 @@ NO_COLOR=1 qualys gui          # same layout, no colours
 
 Type a QID or a CVE id (CVE-YYYY-NNNN) and press Enter. A QID shows its title, severity, CVEs and an AFFECTED HOSTS table (IP, hostname, OS, last detected in UTC). A CVE lists the QIDs that reference it; pick one with Enter (a single match opens straight away).
 
-Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel a lookup); `/` or S new search; E export; Q quits from any screen (Ctrl+C too).
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel a lookup); `/` or S new search; E export; C copies the selected IP on the host table and every IP on the host detail screen (OSC 52, through the terminal); Q quits from any screen (Ctrl+C too).
 
 - Same profile, password, client and headers as `kb` and `hosts`. The password is read from the OS credential store and never shown.
 - Requests: QID uses the `kb` request (`details=All&ids=<QID>`) then the `hosts` detection request with the default statuses and limit, including the same pagination rules and caps. CVE uses `POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>` (added in Qualys Cloud Platform 10.25).

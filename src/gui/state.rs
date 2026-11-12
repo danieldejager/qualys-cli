@@ -65,6 +65,9 @@ pub enum Action {
         query: Query,
     },
     Export,
+    /// Text for an OSC 52 copy. The host table copies the selected IP.
+    /// Host detail copies every IP, one per line.
+    Copy(String),
 }
 
 /// Result of a background request.
@@ -130,6 +133,10 @@ impl App {
 
     pub fn loading(&self) -> bool {
         self.pending.is_some()
+    }
+
+    pub fn copied(&mut self, n: usize) {
+        self.info(format!("Copied {n} IP(s)"));
     }
 
     fn info(&mut self, m: impl Into<String>) {
@@ -259,6 +266,31 @@ impl App {
         }
     }
 
+    fn copy_selected(&mut self) -> Action {
+        match self.hosts.get(self.sel).map(|h| h.ip.clone()) {
+            Some(ip) if !ip.is_empty() => Action::Copy(ip),
+            _ => {
+                self.error("No IP to copy");
+                Action::None
+            }
+        }
+    }
+
+    fn copy_all(&mut self) -> Action {
+        let ips: Vec<&str> = self
+            .hosts
+            .iter()
+            .map(|h| h.ip.as_str())
+            .filter(|ip| !ip.is_empty())
+            .collect();
+        if ips.is_empty() {
+            self.error("No IP to copy");
+            Action::None
+        } else {
+            Action::Copy(ips.join("\n"))
+        }
+    }
+
     fn key_detail(&mut self, code: KeyCode) -> Action {
         let n = self.hosts.len();
         match code {
@@ -290,6 +322,7 @@ impl App {
                     Action::Export
                 }
             }
+            KeyCode::Char('c') | KeyCode::Char('C') => self.copy_selected(),
             c => {
                 self.sel = move_sel(self.sel, n, self.page_rows, c);
                 Action::None
@@ -309,6 +342,7 @@ impl App {
                 Action::None
             }
             KeyCode::Char('e') | KeyCode::Char('E') => Action::Export,
+            KeyCode::Char('c') | KeyCode::Char('C') => self.copy_all(),
             c => {
                 // Up/Down step through hosts without leaving the host view.
                 self.sel = move_sel(self.sel, self.hosts.len(), self.page_rows, c);
@@ -664,6 +698,24 @@ mod tests {
         assert_eq!(a.status, "Exported 1 hosts to qid-1-hosts.csv");
         a.on_exported(Err("disk full".into()));
         assert!(a.status.contains("disk full"));
+    }
+
+    #[test]
+    fn copy_selected_ip_and_all_ips() {
+        let mut a = App::new();
+        a.screen = Screen::Detail;
+        assert_eq!(a.on_key(key(KeyCode::Char('c'))), Action::None);
+        a.hosts = vec![host("192.0.2.10"), host("192.0.2.11")];
+        a.sel = 1;
+        assert_eq!(
+            a.on_key(key(KeyCode::Char('C'))),
+            Action::Copy("192.0.2.11".into())
+        );
+        a.screen = Screen::HostDetail;
+        assert_eq!(
+            a.on_key(key(KeyCode::Char('c'))),
+            Action::Copy("192.0.2.10\n192.0.2.11".into())
+        );
     }
 
     #[test]
