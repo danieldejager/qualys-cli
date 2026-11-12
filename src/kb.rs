@@ -3,10 +3,11 @@
 //! POST {url}/api/2.0/fo/knowledge_base/vuln/ with action=list, details=All,
 //! ids=<comma list>, through the same client as the configure connection test.
 //!
-//! IMPORTANT: the XML element names used by the parser come from general
-//! Qualys API knowledge and are UNCONFIRMED until one real response has been
-//! seen. The parser is tolerant: unknown elements are ignored and missing
-//! fields are shown as blank. Tests use clearly labelled SYNTHETIC fixtures.
+//! Parameter names were checked against Qualys API Collection v4.0
+//! (docs/api-collection-v4-check.md). That collection has no sample XML, so
+//! the element names are still the ones below. The parser is tolerant:
+//! unknown elements are ignored and missing fields are shown as blank.
+//! Tests use clearly labelled SYNTHETIC fixtures.
 
 use crate::config::{self, Overrides, Settings};
 use crate::conntest::{map_status, scrub_secret, with_response_detail, TestError};

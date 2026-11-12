@@ -7,14 +7,16 @@
 //! is not called.
 //!
 //! POST {url}/api/2.0/fo/asset/host/vm/detection/ with action=list,
-//! qids=<list>, status=<list>, truncation_limit=<n> and optional ips / ids,
+//! qids=<list>, status=<list>, output_format=XML, truncation_limit=<n>
+//! and optional ips / ids,
 //! through the same client, auth and headers as `qualys kb`.
 //!
-//! IMPORTANT: the XML element names used by the parser come from general
-//! Qualys API knowledge and are UNCONFIRMED until one real response has been
-//! seen. The parser is tolerant: unknown elements are ignored and missing
-//! fields are shown as blank. Tests use clearly labelled SYNTHETIC fixtures
-//! with invented values only (192.0.2.x addresses, example.invalid names).
+//! Parameter names were checked against Qualys API Collection v4.0
+//! (docs/api-collection-v4-check.md). That collection has no sample XML, so
+//! the element names are still the ones below. The parser is tolerant:
+//! unknown elements are ignored and missing fields are shown as blank.
+//! Tests use clearly labelled SYNTHETIC fixtures with invented values only
+//! (192.0.2.x addresses, example.invalid names).
 //!
 //! Pagination: when a response is truncated it carries RESPONSE/WARNING with
 //! a next-batch URL. That URL is checked (same scheme and host as the
@@ -283,6 +285,10 @@ pub fn detection_form(qids: &[u64], status: &str, limit: u32) -> Vec<(&'static s
         ("action", "list".into()),
         ("qids", qid_list),
         ("status", status.into()),
+        // The collection's Host List Detection examples set this. XML is also
+        // the API default; sending it keeps a CSV account preference from
+        // changing the body the parser reads.
+        ("output_format", "XML".into()),
         ("truncation_limit", limit.to_string()),
     ]
 }
@@ -818,7 +824,7 @@ mod tests {
     }
 
     const DEFAULT_FORM: &str =
-        "action=list&qids=900001&status=New%2CActive%2CRe-Opened&truncation_limit=1000";
+        "action=list&qids=900001&status=New%2CActive%2CRe-Opened&output_format=XML&truncation_limit=1000";
 
     #[test]
     fn option_validation() {
@@ -912,7 +918,7 @@ mod tests {
         out.result.unwrap();
         assert_request(
             &req,
-            "action=list&qids=900001%2C900002&status=Fixed&truncation_limit=5&ips=192.0.2.1-192.0.2.9&ids=1%2C2",
+            "action=list&qids=900001%2C900002&status=Fixed&output_format=XML&truncation_limit=5&ips=192.0.2.1-192.0.2.9&ids=1%2C2",
         );
     }
 
@@ -1166,7 +1172,7 @@ mod tests {
         assert_kb_request(&reqs[0], "CVE-2099-0001");
         assert_request(
             &reqs[1],
-            "action=list&qids=900001%2C900002&status=New%2CActive%2CRe-Opened&truncation_limit=1000",
+            "action=list&qids=900001%2C900002&status=New%2CActive%2CRe-Opened&output_format=XML&truncation_limit=1000",
         );
         // Same per-host output as --qid.
         let (qout, _) = one(&args("900001,900002"), 200, FIXTURE);
@@ -1194,7 +1200,7 @@ mod tests {
         assert_kb_request(&reqs[1], "CVE-2099-0002");
         assert_request(
             &reqs[2],
-            "action=list&qids=900001%2C900002&status=Fixed&truncation_limit=5",
+            "action=list&qids=900001%2C900002&status=Fixed&output_format=XML&truncation_limit=5",
         );
     }
 
