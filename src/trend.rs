@@ -19,6 +19,7 @@ use crate::config::Settings;
 use crate::conntest::scrub_secret;
 use crate::hosts::{self, Host};
 use crate::kb::{self, Ctx};
+use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 
 pub const DEFAULT_SEV: &str = "4,5";
@@ -73,13 +74,11 @@ pub fn parse_days(d: Option<u32>) -> Result<u32, String> {
 }
 
 pub fn label(sev: u8) -> &'static str {
-    match sev {
-        1 => "Minimal",
-        2 => "Medium",
-        3 => "Serious",
-        4 => "Critical",
-        5 => "Urgent",
-        _ => "Unknown",
+    let name = kb::severity_name(&sev.to_string());
+    if name.is_empty() {
+        "Unknown"
+    } else {
+        name
     }
 }
 
@@ -573,90 +572,114 @@ pub fn render_text(r: &Report, trend: bool) -> String {
     s
 }
 
-fn json_str(s: &str) -> String {
-    let mut o = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            '\n' => o.push_str("\\n"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
-        }
-    }
-    o.push('"');
-    o
+fn one_dp(v: Option<f64>) -> Option<f64> {
+    v.filter(|x| x.is_finite())
+        .map(|x| (x * 10.0).round() / 10.0)
 }
 
-fn json_num(v: Option<f64>) -> String {
-    match v {
-        Some(x) if x.is_finite() => format!("{:.1}", x),
-        _ => "null".into(),
+#[derive(Serialize)]
+struct WindowJson {
+    days: u32,
+    start: String,
+    end: String,
+}
+
+#[derive(Serialize)]
+struct WeekJson {
+    week_start: String,
+    open: usize,
+    new: usize,
+    reopened: usize,
+    fixed: usize,
+    net: i64,
+}
+
+#[derive(Serialize)]
+struct StatsJson {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    severity: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<&'static str>,
+    open_start: usize,
+    open_end: usize,
+    change: i64,
+    growth_pct: Option<f64>,
+    new: usize,
+    reopened: usize,
+    fixed: usize,
+    not_patched: usize,
+    open_in_window: usize,
+    fix_rate_pct: Option<f64>,
+    avg_days_to_fix: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weeks: Option<Vec<WeekJson>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open_points: Option<Vec<usize>>,
+}
+
+fn stats_json(st: &Stats, trend: bool) -> StatsJson {
+    let (severity, label) = if st.sev > 0 {
+        (Some(st.sev), Some(label(st.sev)))
+    } else {
+        (None, None)
+    };
+    StatsJson {
+        severity,
+        label,
+        open_start: st.open_start,
+        open_end: st.open_end,
+        change: st.change(),
+        growth_pct: one_dp(st.growth()),
+        new: st.new,
+        reopened: st.reopened,
+        fixed: st.fixed,
+        not_patched: st.not_patched,
+        open_in_window: st.open_in_window,
+        fix_rate_pct: one_dp(st.fix_rate()),
+        avg_days_to_fix: one_dp(st.avg_days_to_fix),
+        weeks: trend.then(|| {
+            st.weeks
+                .iter()
+                .map(|w| WeekJson {
+                    week_start: iso_date(w.start),
+                    open: w.open,
+                    new: w.new,
+                    reopened: w.reopened,
+                    fixed: w.fixed,
+                    net: w.net,
+                })
+                .collect()
+        }),
+        open_points: trend.then(|| st.points.clone()),
     }
 }
 
-fn json_stats(st: &Stats, trend: bool) -> String {
-    let mut o = String::from("{");
-    if st.sev > 0 {
-        o.push_str(&format!(
-            "\"severity\":{},\"label\":{},",
-            st.sev,
-            json_str(label(st.sev))
-        ));
-    }
-    o.push_str(&format!(
-        "\"open_start\":{},\"open_end\":{},\"change\":{},\"growth_pct\":{},\"new\":{},\"reopened\":{},\"fixed\":{},\"not_patched\":{},\"open_in_window\":{},\"fix_rate_pct\":{},\"avg_days_to_fix\":{}",
-        st.open_start,
-        st.open_end,
-        st.change(),
-        json_num(st.growth()),
-        st.new,
-        st.reopened,
-        st.fixed,
-        st.not_patched,
-        st.open_in_window,
-        json_num(st.fix_rate()),
-        json_num(st.avg_days_to_fix)
-    ));
-    if trend {
-        let weeks: Vec<String> = st
-            .weeks
-            .iter()
-            .map(|w| {
-                format!(
-                    "{{\"week_start\":\"{}\",\"open\":{},\"new\":{},\"reopened\":{},\"fixed\":{},\"net\":{}}}",
-                    iso_date(w.start),
-                    w.open,
-                    w.new,
-                    w.reopened,
-                    w.fixed,
-                    w.net
-                )
-            })
-            .collect();
-        let pts: Vec<String> = st.points.iter().map(usize::to_string).collect();
-        o.push_str(&format!(
-            ",\"weeks\":[{}],\"open_points\":[{}]",
-            weeks.join(","),
-            pts.join(",")
-        ));
-    }
-    o.push('}');
-    o
+#[derive(Serialize)]
+struct TrendJson {
+    window: WindowJson,
+    source: &'static str,
+    statuses: [&'static str; 4],
+    severities: Vec<StatsJson>,
+    combined: StatsJson,
+    notes: Vec<String>,
 }
 
 pub fn render_json(r: &Report, trend: bool) -> String {
-    let sevs: Vec<String> = r.sevs.iter().map(|s| json_stats(s, trend)).collect();
-    let notes: Vec<String> = r.notes.iter().map(|n| json_str(n)).collect();
-    format!(
-        "{{\"window\":{{\"days\":{},\"start\":\"{}\",\"end\":\"{}\"}},\"source\":\"Host List Detection\",\"statuses\":[\"New\",\"Active\",\"Re-Opened\",\"Fixed\"],\"severities\":[{}],\"combined\":{},\"notes\":[{}]}}\n",
-        r.days,
-        iso_date(r.start),
-        iso_date(r.end),
-        sevs.join(","),
-        json_stats(&r.combined, false),
-        notes.join(",")
-    )
+    let doc = TrendJson {
+        window: WindowJson {
+            days: r.days,
+            start: iso_date(r.start),
+            end: iso_date(r.end),
+        },
+        source: "Host List Detection",
+        statuses: ["New", "Active", "Re-Opened", "Fixed"],
+        severities: r.sevs.iter().map(|s| stats_json(s, trend)).collect(),
+        combined: stats_json(&r.combined, false),
+        notes: r.notes.clone(),
+    };
+    let mut text = serde_json::to_string(&doc).expect("trend JSON");
+    text.push('\n');
+    text
 }
 
 // ---------------------------------------------------------------- I/O

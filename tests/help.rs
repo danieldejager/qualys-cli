@@ -105,6 +105,7 @@ fn hosts_help_has_status_mode_flags_and_examples() {
             "qualys hosts --status --sev 4,5 --days 90 --trend\n",
             "qualys hosts --status --sev 5 --days 30 --json\n",
             "qualys hosts --status --verbose\n",
+            "qualys hosts --qid 6600963 --json\n",
         ] {
             assert!(out.contains(ex), "{form:?} lacks example {ex}");
         }
@@ -187,6 +188,14 @@ fn unknown_argument_still_errors() {
     assert_eq!(o.status.code(), Some(2));
     let o = qualys(&["kb"]);
     assert_eq!(o.status.code(), Some(2), "missing --qid must still error");
+}
+
+#[test]
+fn json_examples_are_in_help() {
+    let kb = String::from_utf8_lossy(&qualys(&["kb", "help"]).stdout).into_owned();
+    assert!(kb.contains("qualys kb --qid 6600963 --json\n"), "{kb}");
+    let cfg = String::from_utf8_lossy(&qualys(&["configure", "help"]).stdout).into_owned();
+    assert!(cfg.contains("qualys configure --show --json\n"), "{cfg}");
 }
 
 #[test]

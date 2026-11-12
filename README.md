@@ -39,6 +39,12 @@ Data and help go to stdout. Errors go to stderr and start with `error:`.
 | 1 | Operational failure: authentication, HTTP errors, a QID or CVE that was not found, network and TLS errors, a bad value such as an invalid QID, and a partial uninstall. |
 | 2 | Usage. Clap reports an unknown flag or a missing required flag. `qualys uninstall` also exits 2 when it is not on a terminal and `--yes` was not passed, and it does so before deleting anything. |
 
+## JSON output
+
+`qualys kb --json`, `qualys hosts --qid ... --json`, `qualys hosts --cve ... --json`, `qualys hosts --status --json` and `qualys configure --show --json` each print one JSON document on stdout. Errors stay on stderr. `--json` cannot be combined with `--raw`.
+
+The keys are the fields the parsers read today (`qid`, `title`, `severity`, `vuln_type`, `cves`, host `ip` / `dns` / `detections`, and the status-trend figures). `severity_label` is the Qualys name for levels 1 to 5: Minimal, Medium, Serious, Critical, Urgent. `configure --show --json` sets `password` to `stored` or `not stored` and never includes the secret. These keys may change after the API collection is checked against the parsers.
+
 ## Build and configure
 
 Requires a Rust toolchain (stable). On Linux, Secret Service support needs the D-Bus development files (`sudo apt install libdbus-1-dev pkg-config` on Ubuntu).

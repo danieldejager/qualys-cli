@@ -3,6 +3,7 @@
 use crate::config::{self, Overrides, Settings};
 use crate::conntest::{scrub_secret, Tester};
 use crate::secrets::{SecretStore, SERVICE};
+use serde::Serialize;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
@@ -18,6 +19,8 @@ pub struct Args {
     pub no_test: bool,
     pub show: bool,
     pub delete: bool,
+    /// With --show, print one JSON document. The password value is never included.
+    pub json: bool,
 }
 
 /// Everything with side effects, injected so tests stay hermetic.
@@ -45,7 +48,7 @@ fn w(e: io::Error) -> String {
 pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
     let profile = config::resolve_profile(args.profile.as_deref(), ctx.env);
     if args.show {
-        return show(&profile, ctx);
+        return show(&profile, args.json, ctx);
     }
     if args.delete {
         return delete(&profile, ctx);
@@ -258,16 +261,68 @@ fn configure(profile: &str, args: &Args, ctx: &mut Ctx) -> Result<(), String> {
     Ok(())
 }
 
-fn show(profile: &str, ctx: &mut Ctx) -> Result<(), String> {
+#[derive(Serialize)]
+struct ShowJson<'a> {
+    profile: &'a str,
+    configured: bool,
+    config_file: String,
+    url: &'a str,
+    username: Option<&'a str>,
+    /// "stored" or "not stored". Never the secret.
+    password: &'a str,
+    password_store: Option<&'a str>,
+    password_from_env: bool,
+    timeout_secs: u64,
+    verify_tls: bool,
+    proxy: Option<&'a str>,
+    auth: &'static str,
+}
+
+fn show(profile: &str, json: bool, ctx: &mut Ctx) -> Result<(), String> {
     let file = config::load(&ctx.config_path)?;
     let s = config::resolve(profile, &file, ctx.env, &Overrides::default())?;
     let in_file = file.profiles.contains_key(profile);
-    let pw = match ctx.store.get(profile) {
-        Ok(Some(_)) => format!("(stored in {})", ctx.store.name()),
-        Ok(None) => "(not stored)".to_string(),
-        Err(_) => format!("(not stored: {} unavailable)", ctx.store.name()),
+    let (password_state, password_store, secret, unavailable) = match ctx.store.get(profile) {
+        Ok(Some(secret)) => (
+            "stored".to_string(),
+            Some(ctx.store.name().to_string()),
+            secret,
+            false,
+        ),
+        Ok(None) => ("not stored".to_string(), None, String::new(), false),
+        Err(_) => ("not stored".to_string(), None, String::new(), true),
+    };
+    let pw = if let Some(name) = password_store.as_deref() {
+        format!("(stored in {name})")
+    } else if unavailable {
+        format!("(not stored: {} unavailable)", ctx.store.name())
+    } else {
+        "(not stored)".to_string()
     };
     let env_pw = (ctx.env)("QUALYS_PASSWORD").is_some_and(|p| !p.is_empty());
+    if json {
+        let doc = ShowJson {
+            profile,
+            configured: in_file,
+            config_file: ctx.config_path.display().to_string(),
+            url: &s.url,
+            username: s.username.as_deref(),
+            password: &password_state,
+            password_store: password_store.as_deref(),
+            password_from_env: env_pw,
+            timeout_secs: s.timeout_secs,
+            verify_tls: s.verify_tls,
+            proxy: s.proxy.as_deref(),
+            auth: "HTTP Basic",
+        };
+        let env_secret = (ctx.env)("QUALYS_PASSWORD").unwrap_or_default();
+        let scrubbed_secret = if secret.is_empty() {
+            env_secret
+        } else {
+            secret
+        };
+        return crate::jsonout::write_json(ctx.out, &doc, &scrubbed_secret);
+    }
     let o = &mut ctx.out;
     writeln!(o, "Config file: {}", ctx.config_path.display()).map_err(w)?;
     writeln!(
@@ -584,6 +639,29 @@ mod tests {
         assert!(r.out.contains("Password:    (stored in Test Store)"));
         assert!(r.out.contains("Username:    alice"));
         assert!(!r.out.contains(PW));
+
+        let show_json = Args {
+            show: true,
+            json: true,
+            ..Default::default()
+        };
+        let r = go(
+            &show_json,
+            &path,
+            &store,
+            &[("QUALYS_PASSWORD", PW)],
+            &ok_tester,
+            "",
+            vec![],
+            false,
+        );
+        r.result.unwrap();
+        assert!(!r.out.contains(PW), "{}", r.out);
+        let v: serde_json::Value = serde_json::from_str(&r.out).unwrap();
+        assert_eq!(v["password"], "stored");
+        assert_eq!(v["username"], "alice");
+        assert_eq!(v["password_from_env"], true);
+        assert_eq!(v["auth"], "HTTP Basic");
 
         let empty = MemStore::default();
         let r = go(&show, &path, &empty, &[], &ok_tester, "", vec![], false);
