@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) `qualys hosts` (plain text list of hosts with a detection for a QID or CVE, and `--status` severity trend by status) and `qualys gui` (full-screen DOS-style lookup by QID or CVE) are implemented. No logo banner yet.
+Early build. `qualys configure`, `qualys kb`, `qualys hosts` (QID, CVE and `--status`) and `qualys gui` are implemented. A picture banner from `docs/design/` is printed on a terminal unless `--no-banner`, `--plain`, `--json` or `NO_COLOR` is set.
 
 ## Design decisions so far
 
@@ -239,7 +239,7 @@ Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel 
 - Requests: QID uses the `kb` request (`details=All&ids=<QID>`) then the `hosts` detection request with the default statuses and limit, including the same pagination rules and caps. CVE uses `POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>` (added in Qualys Cloud Platform 10.25).
 - Requests run on a background thread, so keys keep working while a lookup is in progress. A reply to an old search is ignored.
 - E writes `qid-<QID>-hosts.csv` in the current directory with IP, HOSTNAME, OS, LAST_DETECTED, STATUS and HOST_ID. An existing file is never overwritten: `-1`, `-2` and so on are added. Fields are quoted, and values starting with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe (OWASP CSV injection guidance). The file holds host data, so treat it as sensitive.
-- Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic.
+- Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic. On a terminal at least 70 columns and 42 rows the search screen draws the picture banner. `--no-banner` hides it. `--plain` exits and names `qualys kb` and `qualys hosts`. `NO_COLOR` hides the picture as well as the colours.
 - Severity labels on screen: 1 MINIMAL, 2 LOW, 3 MEDIUM, 4 HIGH, 5 CRITICAL.
 
 ## Uninstall: `qualys uninstall` and `qualys logout`
