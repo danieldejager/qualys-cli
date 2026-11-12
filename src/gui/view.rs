@@ -73,19 +73,18 @@ pub fn short_version() -> String {
     }
 }
 
-/// Severity as "n/5 LABEL". Labels follow the screen mockup (4 = HIGH);
-/// Qualys itself names 1 to 5 Minimal, Medium, Serious, Critical, Urgent.
+/// Severity as "n/5 Name". Names are Qualys's own: Minimal, Medium, Serious,
+/// Critical, Urgent. The same function feeds JSON via [`crate::kb::severity_name`].
 pub fn severity_label(sev: &str) -> String {
-    let label = match sev.trim() {
-        "1" => "MINIMAL",
-        "2" => "LOW",
-        "3" => "MEDIUM",
-        "4" => "HIGH",
-        "5" => "CRITICAL",
-        "" => return "unknown".into(),
-        other => return other.to_string(),
-    };
-    format!("{}/5 {label}", sev.trim())
+    let name = crate::kb::severity_name(sev);
+    if name.is_empty() {
+        return if sev.trim().is_empty() {
+            "unknown".into()
+        } else {
+            sev.trim().to_string()
+        };
+    }
+    format!("{}/5 {name}", sev.trim())
 }
 
 fn severity_bar(sev: &str) -> String {
@@ -639,7 +638,7 @@ pub mod tests {
         assert!(title.trim_end().ends_with("QID LOOKUP ║"), "{title}");
         assert!(text.contains("QID      : 900001"));
         assert!(text.contains("TITLE    : Synthetic Example Remote Code Execution"));
-        assert!(text.contains("4/5 HIGH"));
+        assert!(text.contains("4/5 Critical"));
         assert!(text.contains("CVE-2099-0001  CVE-2099-0002"));
         assert!(text.contains("AFFECTED HOSTS (3 of 3)"));
         let header = row_text(&b, 10);
@@ -762,7 +761,7 @@ pub mod tests {
         assert!(text.contains("CVE LOOKUP"));
         assert!(text.contains("MATCHING QIDS (2 of 2)"));
         assert!(row_text(&b, 13).starts_with("║►900002"));
-        assert!(row_text(&b, 12).contains("4/5 HIGH"));
+        assert!(row_text(&b, 12).contains("4/5 Critical"));
     }
 
     #[test]
@@ -779,8 +778,11 @@ pub mod tests {
 
     #[test]
     fn labels_and_times() {
-        assert_eq!(severity_label("4"), "4/5 HIGH");
-        assert_eq!(severity_label("5"), "5/5 CRITICAL");
+        assert_eq!(severity_label("4"), "4/5 Critical");
+        assert_eq!(severity_label("5"), "5/5 Urgent");
+        assert_eq!(severity_label("1"), "1/5 Minimal");
+        assert_eq!(severity_label("2"), "2/5 Medium");
+        assert_eq!(severity_label("3"), "3/5 Serious");
         assert_eq!(severity_label(""), "unknown");
         assert_eq!(short_time("2026-10-30T22:14:05Z"), "2026-10-30 22:14");
         assert_eq!(short_time("n/a"), "n/a");

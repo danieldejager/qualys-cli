@@ -240,7 +240,7 @@ Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel 
 - Requests run on a background thread, so keys keep working while a lookup is in progress. A reply to an old search is ignored.
 - E writes `qid-<QID>-hosts.csv` in the current directory with IP, HOSTNAME, OS, LAST_DETECTED, STATUS and HOST_ID. An existing file is never overwritten: `-1`, `-2` and so on are added. Fields are quoted, and values starting with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe (OWASP CSV injection guidance). The file holds host data, so treat it as sensitive.
 - Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic. On a terminal at least 70 columns and 42 rows the search screen draws the picture banner. `--no-banner` hides it. `--plain` exits and names `qualys kb` and `qualys hosts`. `NO_COLOR` hides the picture as well as the colours.
-- Severity labels on screen: 1 MINIMAL, 2 LOW, 3 MEDIUM, 4 HIGH, 5 CRITICAL.
+- Severity labels on screen and in JSON: 1 Minimal, 2 Medium, 3 Serious, 4 Critical, 5 Urgent. These are the Qualys names.
 
 ## Uninstall: `qualys uninstall` and `qualys logout`
 
