@@ -303,18 +303,35 @@ pub mod mock {
         (format!("http://{addr}"), rx)
     }
 
-    /// Advertises a body and then closes, so the client sees a short read.
+    /// Reads the request, advertises a body, then closes. The client must
+    /// report a read or connection failure, never an empty parse.
     pub fn serve_short_body() -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         thread::spawn(move || {
-            let Ok((mut stream, _)) = listener.accept() else {
+            let Ok((stream, _)) = listener.accept() else {
                 return;
             };
-            let mut buf = [0u8; 8192];
-            let _ = stream.read(&mut buf);
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; len];
+            let _ = reader.read_exact(&mut body);
+            let mut stream = stream;
             let reply = b"HTTP/1.1 200 X\r\nContent-Type: text/xml\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n";
             let _ = stream.write_all(reply);
+            let _ = stream.flush();
         });
         format!("http://{addr}")
     }
@@ -390,7 +407,15 @@ mod tests {
         let err = post_form(&base, &settings(), "alice", PW, &[("action", "list")])
             .unwrap_err()
             .to_string();
-        assert!(err.contains("reading the response body failed"), "{err}");
+        // Windows may abort the socket (10053) instead of surfacing a short
+        // read. Either way it must not look like an empty XML document.
+        assert!(
+            err.contains("reading the response body failed")
+                || err.contains("aborted")
+                || err.contains("reset")
+                || err.contains("connection"),
+            "{err}"
+        );
         assert!(!err.contains("could not parse"), "{err}");
         assert!(!err.contains("root node"), "{err}");
         assert!(!err.contains(PW), "{err}");
