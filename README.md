@@ -160,7 +160,7 @@ action=list&details=All&ids=<comma separated QIDs>
 - `--verbose` prints the request URL and form parameters, then the response status, content type and size, to stderr. It never prints the password. Parse errors then include the first 200 characters of the body.
 - `--raw` prints the XML body as received (password scrubbed just in case). No files are written.
 
-Note: the XML element names the parser expects (`*VULN_LIST_OUTPUT/RESPONSE/VULN_LIST/VULN` with `QID`, `TITLE`, `SEVERITY_LEVEL`, `CVE_LIST/CVE/ID` and so on, errors as `SIMPLE_RETURN/RESPONSE/CODE` and `TEXT`) are based on general Qualys knowledge and are unconfirmed until a real response has been seen. Tests use synthetic fixtures in `src/testdata/`. If a field shows blank unexpectedly, run with `--raw` to check the real element names.
+The request parameters were checked against Qualys API Collection v4.0. See `docs/api-collection-v4-check.md`. That collection has no sample XML, so the element names the parser expects (`*VULN_LIST_OUTPUT/RESPONSE/VULN_LIST/VULN` with `QID`, `TITLE`, `SEVERITY_LEVEL`, `CVE_LIST/CVE/ID` and so on, errors as `SIMPLE_RETURN/RESPONSE/CODE` and `TEXT`) are still unchecked against a real body. Tests use synthetic fixtures in `src/testdata/`. If a field shows blank unexpectedly, run with `--raw` to check the real element names. JSON keys may still change if a real body uses different child names.
 
 ## Find hosts with a QID or CVE: `qualys hosts`
 
@@ -186,7 +186,7 @@ Same profile, password, client and headers as `qualys kb`. Request:
 ```
 POST {url}/api/2.0/fo/asset/host/vm/detection/
 
-action=list&qids=<QIDs>&status=<statuses>&truncation_limit=<limit>[&ips=...][&ids=...][&id_min=...]
+action=list&qids=<QIDs>&status=<statuses>&output_format=XML&truncation_limit=<limit>[&ips=...][&ids=...][&id_min=...]
 ```
 
 - QIDs: same validation and cap as `kb` (numbers above 0, duplicates removed, at most 100 per call).
@@ -197,7 +197,7 @@ action=list&qids=<QIDs>&status=<statuses>&truncation_limit=<limit>[&ips=...][&id
 - API errors, 401, 403, 429 and 5xx behave like `kb`. No files are written.
 - An empty HTTP 200 or 204 body is "no detections" (exit 0), not a parse error. A later empty page ends paging. `--verbose` works as on `kb`.
 
-Note: host data is sensitive. The element names parsed (`HOST_LIST_VM_DETECTION_OUTPUT/RESPONSE/HOST_LIST/HOST`, `DETECTION_LIST/DETECTION`, `WARNING/URL`) are unconfirmed; tests use SYNTHETIC fixtures with invented values (192.0.2.x, example.invalid).
+Note: host data is sensitive. Parameter names were checked against Qualys API Collection v4.0 (`docs/api-collection-v4-check.md`). That collection has no sample XML, so the element names parsed (`HOST_LIST_VM_DETECTION_OUTPUT/RESPONSE/HOST_LIST/HOST`, `DETECTION_LIST/DETECTION`, `WARNING/URL`) are still unchecked against a real body. Tests use SYNTHETIC fixtures with invented values (192.0.2.x, example.invalid).
 
 ## Severity trend by status: `qualys hosts --status`
 
