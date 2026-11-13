@@ -190,6 +190,18 @@ fn unknown_argument_still_errors() {
 }
 
 #[test]
+fn bad_qid_exits_1_with_the_error_on_stderr_only() {
+    let o = qualys(&["kb", "--qid", "12x"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.starts_with("error:"), "{err}");
+    assert!(err.contains("invalid QID"), "{err}");
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(!out.contains("error:"), "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+#[test]
 fn gui_without_a_terminal_errors_cleanly() {
     // Under the test harness stdout is a pipe, never a TTY.
     let o = qualys(&["gui"]);
