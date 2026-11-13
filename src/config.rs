@@ -73,9 +73,53 @@ impl Settings {
 /// macOS ~/Library/Application Support/qualys-cli/config.toml,
 /// Windows %APPDATA%\qualys-cli\config\config.toml.
 pub fn default_config_path() -> Result<PathBuf, String> {
-    directories::ProjectDirs::from("", "", "qualys-cli")
-        .map(|d| d.config_dir().join("config.toml"))
+    project_dirs()
+        .map(|d| d.config_dir().join(CONFIG_FILE))
         .ok_or_else(|| "could not determine the user config directory".to_string())
+}
+
+/// Application name used for every per-user directory. Central so that
+/// `qualys uninstall` removes exactly what the CLI writes.
+pub const APP_NAME: &str = "qualys-cli";
+/// File name of the config file inside the config directory.
+pub const CONFIG_FILE: &str = "config.toml";
+
+fn project_dirs() -> Option<directories::ProjectDirs> {
+    directories::ProjectDirs::from("", "", APP_NAME)
+}
+
+/// Every per-user directory the CLI owns or may own, deduplicated, outermost
+/// first. Today only the config directory is written (the KB lookup cache is
+/// in memory for one run); cache and data directories are listed so any
+/// future or stray state is removed too. On Windows the shared parent
+/// (%APPDATA%\qualys-cli and %LOCALAPPDATA%\qualys-cli) is included.
+pub fn state_dirs() -> Vec<PathBuf> {
+    let Some(d) = project_dirs() else {
+        return Vec::new();
+    };
+    let mut v: Vec<PathBuf> = Vec::new();
+    for p in [
+        d.config_dir(),
+        d.config_local_dir(),
+        d.cache_dir(),
+        d.data_dir(),
+        d.data_local_dir(),
+        d.preference_dir(),
+    ] {
+        // Windows nests config, cache and data under one APP_NAME folder.
+        let owned = if p.file_name().is_some_and(|n| n != APP_NAME) {
+            p.parent()
+                .filter(|q| q.file_name().is_some_and(|n| n == APP_NAME))
+                .unwrap_or(p)
+        } else {
+            p
+        };
+        let owned = owned.to_path_buf();
+        if !v.contains(&owned) {
+            v.push(owned);
+        }
+    }
+    v
 }
 
 pub fn load(path: &Path) -> Result<ConfigFile, String> {
