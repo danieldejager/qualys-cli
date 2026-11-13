@@ -3,6 +3,7 @@ name = "qualys"
 version = "0.1.0"
 edition = "2021"
 description = "Terminal tool for Qualys QID lookups"
+license = "LicenseRef-Proprietary"
 publish = false
 
 [dependencies]

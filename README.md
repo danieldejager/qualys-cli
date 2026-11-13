@@ -23,7 +23,7 @@ All hosts and CVEs shown in the mockups under `docs/design/` are example data on
 - Data source: Qualys API vs CSV exports.
 - Qualys platform/region URL.
 - Language: Rust (chosen). ratatui is the leading option for the screen view.
-- Licence: undecided.
+- Licence: proprietary, all rights reserved. See `LICENSE`. The package is not published (`publish = false`, `license = "LicenseRef-Proprietary"`).
 
 ## Help and examples (rule for every command)
 
