@@ -6,6 +6,7 @@ mod configure;
 mod conntest;
 mod gui;
 mod hosts;
+mod jsonout;
 mod kb;
 mod secrets;
 mod trend;
@@ -94,7 +95,10 @@ Examples:
   qualys configure --profile eu --show
 
   # Remove a profile and its stored password
-  qualys configure --profile eu --delete";
+  qualys configure --profile eu --delete
+
+  # Settings as JSON. The password is only \"stored\" or \"not stored\"
+  qualys configure --show --json";
 
 const KB_EXAMPLES: &str = "\
 Examples:
@@ -112,7 +116,10 @@ Examples:
   qualys kb --profile eu --qid 6600963 --raw
 
   # Show the request URL and response size on stderr (never the password)
-  qualys kb --qid 6600963 --verbose";
+  qualys kb --qid 6600963 --verbose
+
+  # One JSON document on stdout. Keys follow the current parser and may change
+  qualys kb --qid 6600963 --json";
 
 const HOSTS_EXAMPLES: &str = "\
 Examples:
@@ -159,9 +166,13 @@ Examples:
   # Same troubleshooting flag in status mode
   qualys hosts --status --verbose
 
+  # Host list as one JSON document. Keys follow the current parser
+  qualys hosts --qid 6600963 --json
+
 Exactly one of --qid, --cve or --status (with no value) is required.
 --status with a value (for example --status Fixed) filters --qid or --cve.
---sev, --days, --trend and --json work only in status mode.";
+--sev, --days and --trend work only in status mode.
+--json is the machine-readable form of a host list and of status mode.";
 
 const GUI_EXAMPLES: &str = "\
 Examples:
@@ -295,8 +306,9 @@ struct HostsCmd {
     /// Status mode: add weekly tables and a sparkline per severity
     #[arg(long, requires = "status")]
     trend: bool,
-    /// Status mode: print the figures as JSON instead of text
-    #[arg(long, requires = "status", conflicts_with = "raw")]
+    /// Print one JSON document instead of the text view. Works for a host
+    /// list and for status mode. Keys follow the current parsers.
+    #[arg(long, conflicts_with = "raw")]
     json: bool,
     /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
     #[arg(long)]
@@ -339,6 +351,11 @@ struct KbCmd {
     /// include a short response snippet.
     #[arg(long, short = 'v')]
     verbose: bool,
+    /// Print one JSON document instead of the text view. Keys follow the
+    /// current Knowledge Base parser and may change after the API collection
+    /// is checked.
+    #[arg(long, conflicts_with = "raw")]
+    json: bool,
 }
 
 #[derive(ClapArgs)]
@@ -373,6 +390,10 @@ struct ConfigureCmd {
     /// Remove the profile and its stored password
     #[arg(long)]
     delete: bool,
+    /// With --show, print the settings as one JSON document. The password
+    /// value is never included.
+    #[arg(long, requires = "show")]
+    json: bool,
 }
 
 /// If the arguments are `<cmd> [<sub>...] help [...]`, return the path of
@@ -434,6 +455,7 @@ fn main() -> ExitCode {
         no_test: c.no_test,
         show: c.show,
         delete: c.delete,
+        json: c.json,
     };
     let config_path = match config::default_config_path() {
         Ok(p) => p,
@@ -494,6 +516,7 @@ fn run_kb(k: KbCmd) -> ExitCode {
         qids: k.qid,
         raw: k.raw,
         verbose: k.verbose,
+        json: k.json,
     };
     match kb::run(&args, &mut ctx) {
         Ok(()) => ExitCode::SUCCESS,
@@ -519,7 +542,7 @@ fn run_gui(g: GuiCmd) -> ExitCode {
 fn hosts_mode(h: &HostsCmd) -> Result<bool, (clap::error::ErrorKind, String)> {
     use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
     let target = !h.qid.is_empty() || !h.cve.is_empty();
-    let trend_only = h.sev.is_some() || h.days.is_some() || h.trend || h.json;
+    let trend_only = h.sev.is_some() || h.days.is_some() || h.trend;
     match (&h.status, target) {
         (Some(None), true) => Err((
             ArgumentConflict,
@@ -535,7 +558,7 @@ fn hosts_mode(h: &HostsCmd) -> Result<bool, (clap::error::ErrorKind, String)> {
         )),
         (Some(Some(_)), true) if trend_only => Err((
             ArgumentConflict,
-            "--sev, --days, --trend and --json work only in status mode (--status with no value) and cannot be used with --qid or --cve".into(),
+            "--sev, --days and --trend work only in status mode (--status with no value) and cannot be used with --qid or --cve".into(),
         )),
         (Some(None), false) if h.raw => Err((
             ArgumentConflict,
@@ -612,6 +635,7 @@ fn run_hosts(h: HostsCmd) -> ExitCode {
         ids: h.ids,
         raw: h.raw,
         verbose: h.verbose,
+        json: h.json,
     };
     match hosts::run(&args, &mut ctx, &kb_fetch) {
         Ok(()) => ExitCode::SUCCESS,

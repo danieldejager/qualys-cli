@@ -11,6 +11,7 @@
 use crate::config::{self, Overrides, Settings};
 use crate::conntest::{map_status, scrub_secret, with_response_detail, TestError};
 use crate::secrets::SecretStore;
+use serde::Serialize;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -26,6 +27,23 @@ pub struct Args {
     pub raw: bool,
     /// When set, parse and HTTP errors may include a short response snippet.
     pub verbose: bool,
+    /// Print one JSON document instead of the text view.
+    pub json: bool,
+}
+
+/// Qualys severity names for levels 1 to 5. Anything else is an empty string.
+/// The names follow Qualys (Minimal, Medium, Serious, Critical, Urgent).
+/// They are derived from the parsed severity text and may change if the API
+/// collection check renames a field.
+pub fn severity_name(sev: &str) -> &'static str {
+    match sev.trim() {
+        "1" => "Minimal",
+        "2" => "Medium",
+        "3" => "Serious",
+        "4" => "Critical",
+        "5" => "Urgent",
+        _ => "",
+    }
 }
 
 /// Performs the POST: (settings, username, password, form) -> (status, body).
@@ -381,19 +399,32 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
     }
     let vulns = parse_vulns(&body, &password)?;
     let mut missing = Vec::new();
-    let mut first = true;
+    let mut found: Vec<&Vuln> = Vec::new();
     for q in &qids {
         let q = q.to_string();
         match vulns.iter().find(|v| v.qid == q) {
-            Some(v) => {
-                if !first {
-                    writeln!(ctx.out).map_err(w)?;
-                }
-                first = false;
-                ctx.out.write_all(scrub(render(v)).as_bytes()).map_err(w)?;
-            }
+            Some(v) => found.push(v),
             None => missing.push(q),
         }
+    }
+    if args.json {
+        write_kb_json(ctx.out, &found, &missing, &password)?;
+        return if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "QID not found in the Knowledge Base: {}",
+                missing.join(", ")
+            ))
+        };
+    }
+    let mut first = true;
+    for v in found {
+        if !first {
+            writeln!(ctx.out).map_err(w)?;
+        }
+        first = false;
+        ctx.out.write_all(scrub(render(v)).as_bytes()).map_err(w)?;
     }
     if missing.is_empty() {
         Ok(())
@@ -403,6 +434,74 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
             missing.join(", ")
         ))
     }
+}
+
+#[derive(Serialize)]
+struct CveJson<'a> {
+    id: &'a str,
+    url: &'a str,
+}
+
+#[derive(Serialize)]
+struct VulnJson<'a> {
+    qid: &'a str,
+    title: &'a str,
+    severity: &'a str,
+    severity_label: &'static str,
+    vuln_type: &'a str,
+    category: &'a str,
+    published: &'a str,
+    modified: &'a str,
+    patchable: &'a str,
+    pci_flag: &'a str,
+    diagnosis: &'a str,
+    consequence: &'a str,
+    solution: &'a str,
+    cves: Vec<CveJson<'a>>,
+}
+
+#[derive(Serialize)]
+struct KbJson<'a> {
+    qids: Vec<VulnJson<'a>>,
+    not_found: &'a [String],
+}
+
+fn write_kb_json(
+    out: &mut dyn Write,
+    found: &[&Vuln],
+    missing: &[String],
+    password: &str,
+) -> Result<(), String> {
+    let doc = KbJson {
+        qids: found
+            .iter()
+            .map(|v| VulnJson {
+                qid: &v.qid,
+                title: &v.title,
+                severity: &v.severity,
+                severity_label: severity_name(&v.severity),
+                vuln_type: &v.vuln_type,
+                category: &v.category,
+                published: &v.published,
+                modified: &v.modified,
+                patchable: &v.patchable,
+                pci_flag: &v.pci_flag,
+                diagnosis: &v.diagnosis,
+                consequence: &v.consequence,
+                solution: &v.solution,
+                cves: v
+                    .cves
+                    .iter()
+                    .map(|c| CveJson {
+                        id: &c.id,
+                        url: &c.url,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        not_found: missing,
+    };
+    crate::jsonout::write_json(out, &doc, password)
 }
 
 #[cfg(test)]
@@ -667,5 +766,27 @@ mod tests {
         let e = out.result.unwrap_err();
         assert!(e.contains("empty body"), "{e}");
         assert!(!e.contains("root node"), "{e}");
+    }
+
+    #[test]
+    fn json_uses_parser_fields_and_hides_the_password() {
+        let a = Args {
+            json: true,
+            ..args("900001,900099")
+        };
+        let (out, _) = against_mock(&a, 200, FIXTURE);
+        let e = out.result.unwrap_err();
+        assert!(e.contains("900099"), "{e}");
+        assert!(!out.stdout.contains(PW), "{}", out.stdout);
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["qids"][0]["qid"], "900001");
+        assert_eq!(v["qids"][0]["severity"], "4");
+        assert_eq!(v["qids"][0]["severity_label"], "Critical");
+        assert_eq!(
+            v["qids"][0]["title"],
+            "Synthetic Example Remote Code Execution"
+        );
+        assert_eq!(v["qids"][0]["cves"][0]["id"], "CVE-2099-0001");
+        assert_eq!(v["not_found"][0], "900099");
     }
 }

@@ -26,6 +26,7 @@
 use crate::config::Settings;
 use crate::conntest::scrub_secret;
 use crate::kb::{self, child_text, Ctx};
+use serde::Serialize;
 
 /// Default and maximum truncation_limit (hosts per page).
 pub const DEFAULT_LIMIT: u32 = 1000;
@@ -51,6 +52,8 @@ pub struct Args {
     pub raw: bool,
     /// When set, parse errors may include a short response snippet.
     pub verbose: bool,
+    /// Print one JSON document instead of the text view.
+    pub json: bool,
 }
 
 pub fn parse_status(s: Option<&str>) -> Result<String, String> {
@@ -534,6 +537,20 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
         empty,
     } = collect(ctx.fetch, &settings, &username, &password, &base_form, sink)?;
     if empty {
+        if args.json {
+            return write_hosts_json(
+                ctx.out,
+                &qid_strs,
+                &base_form[2].1,
+                &[],
+                None,
+                Some(
+                    "No detections returned: the API answered with an empty body (HTTP 200 or 204)."
+                        .into(),
+                ),
+                &password,
+            );
+        }
         writeln!(
             ctx.out,
             "No detections returned: the API answered with an empty body (HTTP 200 or 204)."
@@ -553,6 +570,17 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
     }
     if hosts.len() > MAX_HOSTS {
         hosts.truncate(MAX_HOSTS);
+    }
+    if args.json {
+        return write_hosts_json(
+            ctx.out,
+            &qid_strs,
+            &base_form[2].1,
+            &hosts,
+            truncated,
+            None,
+            &password,
+        );
     }
     if hosts.is_empty() {
         writeln!(
@@ -582,6 +610,91 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
         .map_err(w)?;
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+struct DetJson<'a> {
+    qid: &'a str,
+    #[serde(rename = "type")]
+    dtype: &'a str,
+    severity: &'a str,
+    severity_label: &'static str,
+    status: &'a str,
+    first_found: &'a str,
+    last_found: &'a str,
+    times_found: &'a str,
+    last_fixed: &'a str,
+    last_reopened: &'a str,
+}
+
+#[derive(Serialize)]
+struct HostJson<'a> {
+    id: &'a str,
+    ip: &'a str,
+    tracking: &'a str,
+    os: &'a str,
+    dns: &'a str,
+    netbios: &'a str,
+    name: &'a str,
+    last_scan: &'a str,
+    detections: Vec<DetJson<'a>>,
+}
+
+#[derive(Serialize)]
+struct HostsJson<'a> {
+    qids: &'a [String],
+    status: &'a str,
+    truncated: Option<String>,
+    note: Option<String>,
+    hosts: Vec<HostJson<'a>>,
+}
+
+fn write_hosts_json(
+    out: &mut dyn std::io::Write,
+    qids: &[String],
+    status: &str,
+    hosts: &[Host],
+    truncated: Option<String>,
+    note: Option<String>,
+    password: &str,
+) -> Result<(), String> {
+    let doc = HostsJson {
+        qids,
+        status,
+        truncated,
+        note,
+        hosts: hosts
+            .iter()
+            .map(|h| HostJson {
+                id: &h.id,
+                ip: &h.ip,
+                tracking: &h.tracking,
+                os: &h.os,
+                dns: &h.dns,
+                netbios: &h.netbios,
+                name: name_of(h),
+                last_scan: &h.last_scan,
+                detections: h
+                    .detections
+                    .iter()
+                    .filter(|d| qids.is_empty() || qids.contains(&d.qid))
+                    .map(|d| DetJson {
+                        qid: &d.qid,
+                        dtype: &d.dtype,
+                        severity: &d.severity,
+                        severity_label: kb::severity_name(&d.severity),
+                        status: &d.status,
+                        first_found: &d.first_found,
+                        last_found: &d.last_found,
+                        times_found: &d.times_found,
+                        last_fixed: &d.last_fixed,
+                        last_reopened: &d.last_reopened,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    };
+    crate::jsonout::write_json(out, &doc, password)
 }
 
 #[cfg(test)]
@@ -1156,5 +1269,25 @@ mod tests {
             assert!(!out.stdout.contains("root node"), "{}", out.stdout);
             assert!(!out.stdout.contains("body starts"), "{}", out.stdout);
         }
+    }
+
+    #[test]
+    fn json_uses_parser_fields_and_hides_the_password() {
+        let a = Args {
+            json: true,
+            ..args("900001")
+        };
+        let (out, _) = one(&a, 200, FIXTURE);
+        out.result.unwrap();
+        assert!(!out.stdout.contains(PW), "{}", out.stdout);
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(v["qids"][0], "900001");
+        assert_eq!(v["hosts"][0]["ip"], "192.0.2.10");
+        assert_eq!(v["hosts"][0]["dns"], "host-a.example.invalid");
+        assert_eq!(v["hosts"][0]["name"], "host-a.example.invalid");
+        assert_eq!(v["hosts"][0]["detections"][0]["severity"], "4");
+        assert_eq!(v["hosts"][0]["detections"][0]["severity_label"], "Critical");
+        assert_eq!(v["hosts"][0]["detections"][0]["type"], "Confirmed");
+        assert!(v["truncated"].is_null());
     }
 }
