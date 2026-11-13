@@ -9,7 +9,7 @@
 //! fields are shown as blank. Tests use clearly labelled SYNTHETIC fixtures.
 
 use crate::config::{self, Overrides, Settings};
-use crate::conntest::{map_status, scrub_secret, TestError};
+use crate::conntest::{map_status, scrub_secret, with_response_detail, TestError};
 use crate::secrets::SecretStore;
 use std::io::Write;
 use std::path::PathBuf;
@@ -24,6 +24,8 @@ pub struct Args {
     /// Raw --qid values; each may hold a comma separated list.
     pub qids: Vec<String>,
     pub raw: bool,
+    /// When set, parse and HTTP errors may include a short response snippet.
+    pub verbose: bool,
 }
 
 /// Performs the POST: (settings, username, password, form) -> (status, body).
@@ -267,8 +269,10 @@ pub fn credentials(
 }
 
 /// One request through `fetch`: checks the HTTP status and scrubs the
-/// password from errors and from the body. Bodies of failed requests are
-/// never returned. Shared by `kb`, `hosts` and `gui`.
+/// password from errors and from the body. A failed request is never
+/// returned. A `SIMPLE_RETURN` code and text are appended when the error
+/// body parses as one. A short body snippet is appended only when
+/// [`crate::conntest::verbose`] is on. Shared by `kb`, `hosts` and `gui`.
 pub fn post_checked(
     fetch: &Fetcher,
     settings: &Settings,
@@ -279,8 +283,17 @@ pub fn post_checked(
     let scrub = |m: String| scrub_secret(&m, password);
     let (status, body) =
         fetch(settings, username, password, form).map_err(|e| scrub(e.to_string()))?;
-    map_status(status).map_err(|e| scrub(e.to_string()))?;
-    Ok(scrub(body))
+    let body = scrub(body);
+    if let Err(e) = map_status(status) {
+        let mut msg = e.to_string();
+        if let Ok(Parsed::ApiError { code, text }) = parse(&body) {
+            if !code.is_empty() || !text.is_empty() {
+                msg.push_str(&format!("; Qualys API error {code}: {text}"));
+            }
+        }
+        return Err(scrub(with_response_detail(msg, status, &body)));
+    }
+    Ok(body)
 }
 
 /// Validate one CVE id: CVE-YYYY-NNNN with 4 to 12 digits in the last part,
@@ -323,7 +336,14 @@ pub fn cve_vulns(
 /// Parse a KB list body into vulnerabilities; a Qualys error becomes Err.
 pub fn parse_vulns(body: &str, password: &str) -> Result<Vec<Vuln>, String> {
     let scrub = |m: String| scrub_secret(&m, password);
-    match parse(body).map_err(scrub)? {
+    if body.trim().is_empty() {
+        return Err(
+            "the API returned an empty body (HTTP 200 or 204); rerun with --verbose to see the request"
+                .into(),
+        );
+    }
+    let parsed = parse(body).map_err(|e| scrub(with_response_detail(e, 200, body)))?;
+    match parsed {
         Parsed::ApiError { code, text } => Err(scrub(format!("Qualys API error {code}: {text}"))),
         Parsed::Vulns(v) => Ok(v),
     }
@@ -349,6 +369,7 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
         ("details", "All"),
         ("ids", ids.as_str()),
     ];
+    crate::conntest::set_verbose(args.verbose);
     let body = post_checked(ctx.fetch, &settings, &username, &password, &form)?;
     let w = |e: std::io::Error| format!("output error: {e}");
     if args.raw {
@@ -632,5 +653,19 @@ mod tests {
         let e = go(&args("1"), &path, &store, &fetch).result.unwrap_err();
         assert!(!e.contains(PW));
         assert!(e.contains("[redacted]"));
+    }
+
+    #[test]
+    fn empty_body_is_not_a_parse_error() {
+        let (out, _) = against_mock(&args("900001"), 200, "");
+        let e = out.result.unwrap_err();
+        assert!(e.contains("empty body"), "{e}");
+        assert!(!e.contains("could not parse"), "{e}");
+        assert!(!e.contains("root node"), "{e}");
+        assert!(!e.contains("body starts"), "{e}");
+        let (out, _) = against_mock(&args("900001"), 204, "");
+        let e = out.result.unwrap_err();
+        assert!(e.contains("empty body"), "{e}");
+        assert!(!e.contains("root node"), "{e}");
     }
 }

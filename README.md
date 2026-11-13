@@ -139,7 +139,9 @@ action=list&details=All&ids=<comma separated QIDs>
 - Output is plain text per QID: QID, title, severity, type, category, published and last modified dates, patchable, PCI flag, CVEs (one per line with URL), diagnosis, consequence and solution (HTML tags stripped). Missing fields are shown blank.
 - A requested QID that is not in the response is reported as not found and the exit code is non-zero (found QIDs are still printed).
 - A Qualys `SIMPLE_RETURN` error response is shown as its code and text, exit code non-zero.
-- 401, 403, 429 and other statuses give the same clear messages as `configure`. Response bodies of failed requests are never printed. The password and Authorization header are never printed.
+- 401, 403, 429 and other statuses give the same clear messages as `configure`. A `SIMPLE_RETURN` body adds its code and text. The rest of a failed body is not printed unless `--verbose` is set. The password and Authorization header are never printed.
+- An empty HTTP 200 or 204 body is reported as an empty body, not as a parse error. A body that fails to download (timeout, size cap, dropped connection) is reported as a read error.
+- `--verbose` prints the request URL and form parameters, then the response status, content type and size, to stderr. It never prints the password. Parse errors then include the first 200 characters of the body.
 - `--raw` prints the XML body as received (password scrubbed just in case). No files are written.
 
 Note: the XML element names the parser expects (`*VULN_LIST_OUTPUT/RESPONSE/VULN_LIST/VULN` with `QID`, `TITLE`, `SEVERITY_LEVEL`, `CVE_LIST/CVE/ID` and so on, errors as `SIMPLE_RETURN/RESPONSE/CODE` and `TEXT`) are based on general Qualys knowledge and are unconfirmed until a real response has been seen. Tests use synthetic fixtures in `src/testdata/`. If a field shows blank unexpectedly, run with `--raw` to check the real element names.
@@ -156,6 +158,7 @@ qualys hosts --qid 6600963 --ids 1001,1002
 qualys hosts --qid 6600963 --raw                # raw XML of every page, labelled
 qualys hosts --cve CVE-2024-12345               # CVE resolved to QIDs first
 qualys hosts --cve CVE-2024-12345,CVE-2023-4567 --status Fixed
+qualys hosts --qid 6600963 --verbose            # request URL and size on stderr
 ```
 
 Exactly one of `--qid` or `--cve` is required (using both, or neither, is a usage error, exit 2).
@@ -176,6 +179,7 @@ action=list&qids=<QIDs>&status=<statuses>&truncation_limit=<limit>[&ips=...][&id
 - Output per host: IP, name (DNS, else NetBIOS), OS, host ID, last scan, and for each queried QID the status, severity, type, first found, last found and times found. Then a count line. No hosts gives a clear message and exit 0.
 - Pagination: a truncated response carries a WARNING with a next-batch URL. The URL is only accepted if it is https on the same host as the configured API URL (otherwise the command stops with an error and sends nothing further). The next page is then requested as the same POST plus `id_min` (taken from the URL, else last host ID + 1). At most 100 pages and 10000 hosts per run; beyond that a TRUNCATED notice is printed.
 - API errors, 401, 403, 429 and 5xx behave like `kb`. No files are written.
+- An empty HTTP 200 or 204 body is "no detections" (exit 0), not a parse error. A later empty page ends paging. `--verbose` works as on `kb`.
 
 Note: host data is sensitive. The element names parsed (`HOST_LIST_VM_DETECTION_OUTPUT/RESPONSE/HOST_LIST/HOST`, `DETECTION_LIST/DETECTION`, `WARNING/URL`) are unconfirmed; tests use SYNTHETIC fixtures with invented values (192.0.2.x, example.invalid).
 
