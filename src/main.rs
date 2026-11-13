@@ -9,6 +9,7 @@ mod gui;
 mod hosts;
 mod jsonout;
 mod kb;
+mod osc52;
 mod secrets;
 mod trend;
 mod uninstall;
@@ -206,7 +207,9 @@ Examples:
 
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
 / or S new search; E export the hosts to qid-<QID>-hosts.csv in the
-current directory (never overwrites, adds -1, -2 ...); Q quits.
+current directory (never overwrites, adds -1, -2 ...); C copies the
+selected IP on the host table, and every IP on the host detail screen,
+through the terminal (OSC 52); Q quits.
 Needs an interactive terminal of at least 80x24.";
 
 const UNINSTALL_EXAMPLES: &str = "\

@@ -147,6 +147,13 @@ pub fn run(args: &Args) -> Result<(), String> {
                     let _ = tx.send((id, r));
                 });
             }
+            Action::Copy(text) => {
+                let n = text.lines().filter(|l| !l.is_empty()).count();
+                match crate::osc52::write(&text) {
+                    Ok(()) => app.copied(n),
+                    Err(e) => app.error(format!("Copy failed: {e}")),
+                }
+            }
             Action::Export => {
                 let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
                 let r = std::env::current_dir()
