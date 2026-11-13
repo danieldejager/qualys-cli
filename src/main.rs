@@ -1,6 +1,7 @@
 //! qualys: terminal tool for Qualys: `qualys configure`, `qualys kb`, `qualys hosts`
 //! and `qualys gui`.
 
+mod banner;
 mod config;
 mod configure;
 mod conntest;
@@ -24,6 +25,12 @@ use std::process::ExitCode;
     after_long_help = TOP_EXAMPLES
 )]
 struct Cli {
+    /// Do not print the picture banner
+    #[arg(long, global = true)]
+    no_banner: bool,
+    /// No picture and no colour. On gui, exit and use kb or hosts instead
+    #[arg(long, global = true)]
+    plain: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -73,6 +80,12 @@ Examples:
 
   # Full-screen lookup by QID or CVE
   qualys gui
+
+  # Text output with no picture
+  qualys --no-banner kb --qid 6600963
+
+  # No picture and no colour. gui refuses this and names kb and hosts
+  qualys --plain hosts --qid 6600963
 
   # Help for any command, either form
   qualys help hosts
@@ -184,6 +197,12 @@ Examples:
 
   # Same layout without colours (any non-empty NO_COLOR)
   NO_COLOR=1 qualys gui
+
+  # Full-screen lookup without the picture
+  qualys gui --no-banner
+
+  # No picture and no colour: gui exits and names the text commands
+  qualys gui --plain
 
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
 / or S new search; E export the hosts to qid-<QID>-hosts.csv in the
@@ -434,11 +453,29 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let cli = Cli::parse();
+    let no_banner = cli.no_banner;
+    let plain = cli.plain;
+    let json = match &cli.command {
+        Command::Kb(k) => k.json,
+        Command::Hosts(h) => h.json,
+        Command::Configure(c) => c.json,
+        _ => false,
+    };
+    let no_color = std::env::var("NO_COLOR")
+        .ok()
+        .is_some_and(|v| !v.is_empty());
+    if !matches!(cli.command, Command::Gui(_))
+        && banner::allow(no_banner, plain, json, io::stdout().is_terminal(), no_color)
+    {
+        let cols = crossterm::terminal::size().map(|(w, _)| w).unwrap_or(80);
+        print!("{}", banner::art_for_width(cols));
+        let _ = io::Write::flush(&mut io::stdout());
+    }
     let c = match cli.command {
         Command::Configure(c) => c,
         Command::Kb(k) => return run_kb(k),
         Command::Hosts(h) => return run_hosts(h),
-        Command::Gui(g) => return run_gui(g),
+        Command::Gui(g) => return run_gui(g, plain, no_banner || no_color),
         Command::Uninstall(u) => return run_remove(uninstall::Mode::Uninstall, u.dry_run, u.yes),
         Command::Logout(l) => return run_remove(uninstall::Mode::Logout, l.dry_run, l.yes),
     };
@@ -527,8 +564,17 @@ fn run_kb(k: KbCmd) -> ExitCode {
     }
 }
 
-fn run_gui(g: GuiCmd) -> ExitCode {
-    match gui::run(&gui::Args { profile: g.profile }) {
+fn run_gui(g: GuiCmd, plain: bool, hide_banner: bool) -> ExitCode {
+    if plain {
+        eprintln!(
+            "error: --plain turns the picture and colours off; use qualys kb or qualys hosts for plain output"
+        );
+        return ExitCode::FAILURE;
+    }
+    match gui::run(&gui::Args {
+        profile: g.profile,
+        show_banner: !hide_banner,
+    }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

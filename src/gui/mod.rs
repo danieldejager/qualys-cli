@@ -34,6 +34,8 @@ use std::time::Duration;
 #[derive(Debug, Clone, Default)]
 pub struct Args {
     pub profile: Option<String>,
+    /// Draw the picture on the search screen when the terminal is tall enough.
+    pub show_banner: bool,
 }
 
 /// Run one lookup. `kb_fetch` posts to the KB endpoint, `det_fetch` to the
@@ -121,7 +123,7 @@ pub fn run(args: &Args) -> Result<(), String> {
     let (tx, rx) = mpsc::channel::<(u64, Result<Loaded, String>)>();
     loop {
         terminal
-            .draw(|f| view::draw(f, &mut app, theme))
+            .draw(|f| view::draw(f, &mut app, theme, args.show_banner))
             .map_err(|e| format!("terminal error: {e}"))?;
         let mut action = Action::None;
         if event::poll(Duration::from_millis(100)).map_err(|e| format!("terminal error: {e}"))? {

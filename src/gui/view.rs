@@ -340,12 +340,12 @@ fn key_bar(screen: Screen) -> &'static [(&'static str, &'static str)] {
 }
 
 /// Draw the whole screen. Updates `app.page_rows` for PageUp/PageDown.
-pub fn draw(f: &mut Frame, app: &mut App, theme: Theme) {
+pub fn draw(f: &mut Frame, app: &mut App, theme: Theme, show_banner: bool) {
     let area = f.area();
-    render(f.buffer_mut(), area, app, theme);
+    render(f.buffer_mut(), area, app, theme, show_banner);
 }
 
-pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme) {
+pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner: bool) {
     for y in area.top()..area.bottom() {
         fill(buf, area.left(), y, area.width, t.base);
     }
@@ -385,17 +385,42 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme) {
 
     match app.screen {
         Screen::Search => {
-            c.sides(3);
-            let x = put(c.buf, 2, 3, "SEARCH   : ", t.label, 11);
-            let x = put(c.buf, x, 3, &app.input, t.value, w - 3 - x);
-            put(c.buf, x, 3, "█", t.value, 1);
-            c.text(4, "", t.base);
-            c.text(5, "Type a QID (digits only) or a CVE id", t.base);
-            c.text(6, "(CVE-YYYY-NNNN, any case), then press ENTER.", t.base);
-            for y in 7..h - 4 {
+            let art = crate::banner::parse(crate::banner::ART_70);
+            let banner_rows = art.len() as u16;
+            let tall = show_banner && h >= banner_rows + MIN_H && w >= 72;
+            let prompt = if tall { 3 + banner_rows } else { 3 };
+            if tall {
+                for (i, row) in art.iter().enumerate() {
+                    let y = 3 + i as u16;
+                    c.sides(y);
+                    for (x, pix) in row.iter().enumerate() {
+                        let cx = 1 + x as u16;
+                        if cx >= w - 1 {
+                            break;
+                        }
+                        let style = Style::new()
+                            .fg(Color::Rgb(pix.fg.0, pix.fg.1, pix.fg.2))
+                            .bg(Color::Rgb(pix.bg.0, pix.bg.1, pix.bg.2));
+                        put(c.buf, cx, y, &pix.ch.to_string(), style, 1);
+                    }
+                }
+            }
+            c.sides(prompt);
+            let x = put(c.buf, 2, prompt, "SEARCH   : ", t.label, 11);
+            let x = put(c.buf, x, prompt, &app.input, t.value, w - 3 - x);
+            put(c.buf, x, prompt, "█", t.value, 1);
+            c.text(prompt + 1, "", t.base);
+            c.text(prompt + 2, "Type a QID (digits only) or a CVE id", t.base);
+            c.text(
+                prompt + 3,
+                "(CVE-YYYY-NNNN, any case), then press ENTER.",
+                t.base,
+            );
+            let divider = prompt + 4;
+            for y in divider..h - 4 {
                 c.sides(y);
             }
-            c.hline(7, "╠", "═", "╣", &[]);
+            c.hline(divider, "╠", "═", "╣", &[]);
             c.hline(h - 4, "╠", "═", "╣", &[]);
             app.page_rows = 1;
         }
@@ -583,7 +608,7 @@ pub mod tests {
 
     pub fn render_to(app: &mut App, w: u16, h: u16, t: Theme) -> Buffer {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
-        term.draw(|f| draw(f, app, t)).unwrap();
+        term.draw(|f| draw(f, app, t, false)).unwrap();
         term.backend().buffer().clone()
     }
 
@@ -686,6 +711,17 @@ pub mod tests {
         assert_eq!(app.page_rows, 8);
         assert!(row_text(&b, 19).starts_with("║►192.0.2.16 "));
         assert!(all_text(&b).contains("AFFECTED HOSTS (20 of 20)"));
+    }
+
+    #[test]
+    fn tall_search_screen_draws_the_banner() {
+        let mut app = App::new();
+        let mut term = Terminal::new(TestBackend::new(80, 42)).unwrap();
+        term.draw(|f| draw(f, &mut app, Theme::color(), true))
+            .unwrap();
+        let b = term.backend().buffer().clone();
+        assert_eq!(b[(1, 3)].symbol(), "▀");
+        assert!(row_text(&b, 18).contains("SEARCH"), "{}", row_text(&b, 18));
     }
 
     #[test]
