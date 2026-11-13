@@ -111,7 +111,7 @@ Examples:
   # Remove a profile and its stored password
   qualys configure --profile eu --delete
 
-  # Settings as JSON. The password is only \"stored\" or \"not stored\"
+  # Settings as JSON. credential_stored is \"stored\" or \"not stored\", never the secret
   qualys configure --show --json";
 
 const KB_EXAMPLES: &str = "\

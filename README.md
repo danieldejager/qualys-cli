@@ -43,7 +43,7 @@ Data and help go to stdout. Errors go to stderr and start with `error:`.
 
 `qualys kb --json`, `qualys hosts --qid ... --json`, `qualys hosts --cve ... --json`, `qualys hosts --status --json` and `qualys configure --show --json` each print one JSON document on stdout. Errors stay on stderr. `--json` cannot be combined with `--raw`.
 
-The keys are the fields the parsers read today (`qid`, `title`, `severity`, `vuln_type`, `cves`, host `ip` / `dns` / `detections`, and the status-trend figures). `severity_label` is the Qualys name for levels 1 to 5: Minimal, Medium, Serious, Critical, Urgent. `configure --show --json` sets `password` to `stored` or `not stored` and never includes the secret. These keys may change after the API collection is checked against the parsers.
+The keys are the fields the parsers read today (`qid`, `title`, `severity`, `vuln_type`, `cves`, host `ip` / `dns` / `detections`, and the status-trend figures). `severity_label` is the Qualys name for levels 1 to 5: Minimal, Medium, Serious, Critical, Urgent. `configure --show --json` sets `credential_stored` to `stored` or `not stored` and never includes the secret. These keys may change after the API collection is checked against the parsers.
 
 ## Build and configure
 

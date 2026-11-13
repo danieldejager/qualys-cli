@@ -269,9 +269,9 @@ struct ShowJson<'a> {
     url: &'a str,
     username: Option<&'a str>,
     /// "stored" or "not stored". Never the secret.
-    password: &'a str,
-    password_store: Option<&'a str>,
-    password_from_env: bool,
+    credential_stored: &'a str,
+    credential_store: Option<&'a str>,
+    credential_from_env: bool,
     timeout_secs: u64,
     verify_tls: bool,
     proxy: Option<&'a str>,
@@ -307,9 +307,9 @@ fn show(profile: &str, json: bool, ctx: &mut Ctx) -> Result<(), String> {
             config_file: ctx.config_path.display().to_string(),
             url: &s.url,
             username: s.username.as_deref(),
-            password: &password_state,
-            password_store: password_store.as_deref(),
-            password_from_env: env_pw,
+            credential_stored: &password_state,
+            credential_store: password_store.as_deref(),
+            credential_from_env: env_pw,
             timeout_secs: s.timeout_secs,
             verify_tls: s.verify_tls,
             proxy: s.proxy.as_deref(),
@@ -658,9 +658,10 @@ mod tests {
         r.result.unwrap();
         assert!(!r.out.contains(PW), "{}", r.out);
         let v: serde_json::Value = serde_json::from_str(&r.out).unwrap();
-        assert_eq!(v["password"], "stored");
+        assert_eq!(v["credential_stored"], "stored");
         assert_eq!(v["username"], "alice");
-        assert_eq!(v["password_from_env"], true);
+        assert_eq!(v["credential_from_env"], true);
+        assert!(v.get("password").is_none());
         assert_eq!(v["auth"], "HTTP Basic");
 
         let empty = MemStore::default();
