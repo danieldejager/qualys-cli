@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) `qualys hosts` (plain text list of hosts with a detection for a QID) and `qualys gui` (full-screen DOS-style lookup by QID or CVE) are implemented. No logo banner yet.
+Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) `qualys hosts` (plain text list of hosts with a detection for a QID or CVE) and `qualys gui` (full-screen DOS-style lookup by QID or CVE) are implemented. No logo banner yet.
 
 ## Design decisions so far
 
@@ -144,7 +144,7 @@ action=list&details=All&ids=<comma separated QIDs>
 
 Note: the XML element names the parser expects (`*VULN_LIST_OUTPUT/RESPONSE/VULN_LIST/VULN` with `QID`, `TITLE`, `SEVERITY_LEVEL`, `CVE_LIST/CVE/ID` and so on, errors as `SIMPLE_RETURN/RESPONSE/CODE` and `TEXT`) are based on general Qualys knowledge and are unconfirmed until a real response has been seen. Tests use synthetic fixtures in `src/testdata/`. If a field shows blank unexpectedly, run with `--raw` to check the real element names.
 
-## Find hosts with a QID: `qualys hosts`
+## Find hosts with a QID or CVE: `qualys hosts`
 
 ```
 qualys hosts --qid 6600963
@@ -154,7 +154,13 @@ qualys hosts --qid 6600963 --limit 200          # hosts per page
 qualys hosts --qid 6600963 --ips 192.0.2.1-192.0.2.50
 qualys hosts --qid 6600963 --ids 1001,1002
 qualys hosts --qid 6600963 --raw                # raw XML of every page, labelled
+qualys hosts --cve CVE-2024-12345               # CVE resolved to QIDs first
+qualys hosts --cve CVE-2024-12345,CVE-2023-4567 --status Fixed
 ```
+
+Exactly one of `--qid` or `--cve` is required (using both, or neither, is a usage error, exit 2).
+
+`--cve`: each id must be `CVE-YYYY-NNNN` with 4 or more digits in the last part (any case, normalised to upper case); anything else is rejected before any network call. Each CVE is resolved with the same Knowledge Base CVE lookup as `qualys gui` (`POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>`), and a line such as `CVE-2024-12345 -> QIDs 123, 456` goes to stderr. The QIDs of all CVEs are deduplicated and then listed exactly as with `--qid` (same statuses, limit, pagination and output). If any CVE matches no QID the command exits 1 and Host List Detection is not called. The resolved QIDs must fit the same cap as `--qid` (100 per call); more is an error rather than silent batching.
 
 Same profile, password, client and headers as `qualys kb`. Request:
 
