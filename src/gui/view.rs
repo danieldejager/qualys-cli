@@ -63,7 +63,7 @@ impl Theme {
     }
 }
 
-/// "v0.1" from the crate version.
+/// "v0.9" from the crate version (major.minor).
 pub fn short_version() -> String {
     let v = env!("CARGO_PKG_VERSION");
     let mut it = v.split('.');
@@ -634,7 +634,7 @@ pub mod tests {
         let text = all_text(&b);
         assert!(row_text(&b, 0).starts_with("╔═"));
         let title = row_text(&b, 1);
-        assert!(title.contains("QUALYS-CLI v0.1"), "{title}");
+        assert!(title.contains("QUALYS-CLI v0.9"), "{title}");
         assert!(title.trim_end().ends_with("QID LOOKUP ║"), "{title}");
         assert!(text.contains("QID      : 900001"));
         assert!(text.contains("TITLE    : Synthetic Example Remote Code Execution"));
@@ -789,6 +789,6 @@ pub mod tests {
         assert_eq!(severity_bar("4"), "■■■■□");
         assert_eq!(fit("host-a.example.invalid", 18), "host-a.example.in~");
         assert_eq!(fit("short", 18), "short");
-        assert_eq!(short_version(), "v0.1");
+        assert_eq!(short_version(), "v0.9");
     }
 }

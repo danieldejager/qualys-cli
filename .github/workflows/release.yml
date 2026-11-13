@@ -1,0 +1,141 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: linux-x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+      - name: Install libdbus
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+      - name: Package
+        run: |
+          name="qualys-${GITHUB_REF_NAME}-linux-x86_64"
+          mkdir "$name"
+          cp target/x86_64-unknown-linux-gnu/release/qualys "$name/qualys"
+          cp LICENSE README.md "$name/"
+          tar -czf "${name}.tar.gz" "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-x86_64
+          path: qualys-*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: windows-x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "qualys-$env:GITHUB_REF_NAME-windows-x86_64"
+          New-Item -ItemType Directory -Path $name | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/qualys.exe" "$name/qualys.exe"
+          Copy-Item LICENSE, README.md $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-x86_64
+          path: qualys-*.zip
+          if-no-files-found: error
+
+  macos:
+    name: macos-universal
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: cargo build --release --locked --target aarch64-apple-darwin
+      - run: cargo build --release --locked --target x86_64-apple-darwin
+      - name: Package a universal binary
+        run: |
+          name="qualys-${GITHUB_REF_NAME}-macos-universal"
+          mkdir "$name"
+          lipo -create \
+            target/aarch64-apple-darwin/release/qualys \
+            target/x86_64-apple-darwin/release/qualys \
+            -output "$name/qualys"
+          info=$(lipo -info "$name/qualys")
+          echo "$info"
+          echo "$info" | grep -q x86_64
+          echo "$info" | grep -q arm64
+          cp LICENSE README.md "$name/"
+          tar -czf "${name}.tar.gz" "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-universal
+          path: qualys-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: draft-prerelease
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum qualys-*.tar.gz qualys-*.zip | tee SHA256SUMS
+      - name: Open a draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          cat > notes.md << EOF
+          Release candidate ${tag}.
+
+          This is a draft prerelease. It is not the latest release.
+
+          - qualys-${tag}-linux-x86_64.tar.gz contains the Linux x86_64 binary qualys, LICENSE, and README.md. The binary links libdbus for Secret Service.
+          - qualys-${tag}-windows-x86_64.zip contains the Windows x86_64 (MSVC) binary qualys.exe, LICENSE, and README.md.
+          - qualys-${tag}-macos-universal.tar.gz contains one macOS qualys binary with arm64 and x86_64 slices, LICENSE, and README.md.
+          - SHA256SUMS lists the SHA-256 of those three archives.
+          EOF
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --prerelease \
+            --title "$tag" \
+            --notes-file notes.md \
+            dist/qualys-*.tar.gz \
+            dist/qualys-*.zip \
+            dist/SHA256SUMS
+          draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq .isDraft)
+          pre=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq .isPrerelease)
+          echo "draft=$draft prerelease=$pre"
+          test "$draft" = "true"
+          test "$pre" = "true"

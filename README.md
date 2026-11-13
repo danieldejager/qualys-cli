@@ -25,6 +25,15 @@ All hosts and CVEs shown in the mockups under `docs/design/` are example data on
 - Language: Rust (chosen). ratatui is the leading option for the screen view.
 - Licence: proprietary, all rights reserved. See `LICENSE`. The package is not published (`publish = false`, `license = "LicenseRef-Proprietary"`).
 
+## Release archives
+
+A push of a `v*` tag builds three archives and `SHA256SUMS`, then opens a draft prerelease (not marked latest):
+
+- `qualys-<tag>-linux-x86_64.tar.gz`: Linux x86_64 `qualys`, plus `LICENSE` and `README.md`. The binary links libdbus for Secret Service.
+- `qualys-<tag>-windows-x86_64.zip`: Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md`.
+- `qualys-<tag>-macos-universal.tar.gz`: one macOS `qualys` binary with arm64 and x86_64 slices, plus `LICENSE` and `README.md`.
+- `SHA256SUMS`: SHA-256 of those three archives.
+
 ## Help and examples (rule for every command)
 
 Every command and subcommand must support help in all forms (`qualys help <cmd>`, `qualys <cmd> help`, `qualys <cmd> --help` and `-h`) from the day it is added, and its long help must end with an `Examples:` section of realistic, copy-paste commands that use only options that exist. This is enforced by tests: `every_command_has_examples` walks the whole command tree and fails if any command lacks examples, `every_example_parses` checks each example against the real CLI definition, and `tests/help.rs` checks every help form exits 0 and prints Usage plus Examples. When you add a command, add it to `SUBCOMMANDS` in `tests/help.rs` and give it an `after_long_help` examples block.
