@@ -85,7 +85,7 @@ pub fn parse_limit(l: Option<u32>) -> Result<u32, String> {
     }
 }
 
-fn check_list(name: &str, v: &Option<String>, allowed: fn(char) -> bool) -> Result<(), String> {
+pub fn check_list(name: &str, v: &Option<String>, allowed: fn(char) -> bool) -> Result<(), String> {
     if let Some(v) = v {
         if v.trim().is_empty() || !v.chars().all(allowed) {
             return Err(format!("invalid --{name} value '{v}'"));
@@ -103,6 +103,8 @@ pub struct Detection {
     pub first_found: String,
     pub last_found: String,
     pub times_found: String,
+    pub last_fixed: String,
+    pub last_reopened: String,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -184,6 +186,8 @@ pub fn parse(xml: &str) -> Result<Parsed, String> {
                         first_found: child_text(d, "FIRST_FOUND_DATETIME"),
                         last_found: child_text(d, "LAST_FOUND_DATETIME"),
                         times_found: child_text(d, "TIMES_FOUND"),
+                        last_fixed: child_text(d, "LAST_FIXED_DATETIME"),
+                        last_reopened: child_text(d, "LAST_REOPENED_DATETIME"),
                     })
                     .collect(),
             }

@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) `qualys hosts` (plain text list of hosts with a detection for a QID or CVE) and `qualys gui` (full-screen DOS-style lookup by QID or CVE) are implemented. No logo banner yet.
+Early build. `qualys configure` (settings, credentials and a connection test) `qualys kb` (plain text Knowledge Base lookup by QID) `qualys hosts` (plain text list of hosts with a detection for a QID or CVE, and `--status` severity trend by status) and `qualys gui` (full-screen DOS-style lookup by QID or CVE) are implemented. No logo banner yet.
 
 ## Design decisions so far
 
@@ -182,6 +182,30 @@ action=list&qids=<QIDs>&status=<statuses>&truncation_limit=<limit>[&ips=...][&id
 - An empty HTTP 200 or 204 body is "no detections" (exit 0), not a parse error. A later empty page ends paging. `--verbose` works as on `kb`.
 
 Note: host data is sensitive. The element names parsed (`HOST_LIST_VM_DETECTION_OUTPUT/RESPONSE/HOST_LIST/HOST`, `DETECTION_LIST/DETECTION`, `WARNING/URL`) are unconfirmed; tests use SYNTHETIC fixtures with invented values (192.0.2.x, example.invalid).
+
+## Severity trend by status: `qualys hosts --status`
+
+`qualys hosts --status` with no value is its own mode. It reports, per severity, how many detections were New, Re-opened and Fixed over the last N days, what is still not patched, the fix rate, the average days to fix, and the growth of the open count. Qualys names the severities Minimal, Medium, Serious, Critical and Urgent.
+
+```
+qualys hosts --status                                   # summary, severity 4 and 5, last 90 days
+qualys hosts --status --sev 4,5 --days 90 --trend       # plus weekly tables and sparklines
+qualys hosts --status --sev 5 --days 30 --json          # machine output
+qualys hosts --status --verbose
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--status` | Start status trend mode when given no value. With a value it stays the `--qid` / `--cve` status filter |
+| `--sev` | Severities 1 to 5, comma separated (default 4,5) |
+| `--days` | Window length in days ending now, 1 to 3650 (default 90) |
+| `--trend` | Weekly tables and a sparkline per severity |
+| `--json` | The same figures as JSON. `--raw` is not available in this mode |
+| `--verbose`, `-v` | Request URL, form parameters and response size on stderr. A short body snippet is added to errors only with this flag |
+
+`--status` with no value cannot be combined with `--qid` or `--cve`. `--status Fixed` needs `--qid` or `--cve`. `--sev`, `--days`, `--trend` and `--json` need status mode. Those mistakes exit 2.
+
+One Host List Detection query uses `severities`, `status=New,Active,Re-Opened,Fixed`, `show_reopened_info=1`, `show_results=0` and `output_format=XML`, with the same paging caps as `qualys hosts`. Per detection it reads `FIRST_FOUND_DATETIME`, `LAST_FOUND_DATETIME`, `LAST_FIXED_DATETIME`, `LAST_REOPENED_DATETIME`, `STATUS`, `QID` and `SEVERITY`. A detection without `SEVERITY` is filled from the Knowledge Base, once per QID. Weekly values are a reconstruction from those datetimes, not a stored history. The computation is covered by tests on `src/testdata/hosts_trend_synthetic.xml` (invented values only).
 
 ## Full-screen lookup: `qualys gui`
 
