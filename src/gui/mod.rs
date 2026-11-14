@@ -121,7 +121,19 @@ pub fn run(args: &Args) -> Result<(), String> {
     let _restore = Restore;
     let mut app = App::new();
     let (tx, rx) = mpsc::channel::<(u64, Result<Loaded, String>)>();
+    let mut noted_banner = false;
     loop {
+        if args.show_banner && !noted_banner {
+            let area = terminal
+                .size()
+                .map_err(|e| format!("terminal error: {e}"))?;
+            if view::banner_fits(true, area.width, area.height) {
+                noted_banner = true;
+                if let Ok(cfg) = config::default_config_path() {
+                    let _ = crate::banner::mark_done(&crate::banner::flag_path(&cfg));
+                }
+            }
+        }
         terminal
             .draw(|f| view::draw(f, &mut app, theme, args.show_banner))
             .map_err(|e| format!("terminal error: {e}"))?;

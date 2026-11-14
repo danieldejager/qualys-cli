@@ -15,6 +15,13 @@ use ratatui::Frame;
 pub const MIN_W: u16 = 80;
 pub const MIN_H: u16 = 24;
 
+/// The search screen draws the picture only when it was requested and the
+/// terminal is at least 72 columns and tall enough for the art plus the UI.
+pub fn banner_fits(show_banner: bool, w: u16, h: u16) -> bool {
+    let rows = crate::banner::parse(crate::banner::ART_70).len() as u16;
+    show_banner && h >= rows + MIN_H && w >= 72
+}
+
 /// Colours, or a monochrome set with the same layout for NO_COLOR.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
@@ -391,7 +398,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
         Screen::Search => {
             let art = crate::banner::parse(crate::banner::ART_70);
             let banner_rows = art.len() as u16;
-            let tall = show_banner && h >= banner_rows + MIN_H && w >= 72;
+            let tall = banner_fits(show_banner, w, h);
             let prompt = if tall { 3 + banner_rows } else { 3 };
             if tall {
                 for (i, row) in art.iter().enumerate() {

@@ -204,8 +204,10 @@ fn plain_gui_exits_1_and_names_the_text_commands() {
 #[test]
 fn banner_flags_are_in_help() {
     let top = String::from_utf8_lossy(&qualys(&["--help"]).stdout).into_owned();
+    assert!(top.contains("--banner"), "{top}");
     assert!(top.contains("--no-banner"), "{top}");
     assert!(top.contains("--plain"), "{top}");
+    assert!(top.contains("qualys --banner kb --qid 6600963\n"), "{top}");
     assert!(
         top.contains("qualys --no-banner kb --qid 6600963\n"),
         "{top}"
@@ -215,6 +217,7 @@ fn banner_flags_are_in_help() {
         "{top}"
     );
     let gui = String::from_utf8_lossy(&qualys(&["gui", "help"]).stdout).into_owned();
+    assert!(gui.contains("qualys gui --banner\n"), "{gui}");
     assert!(gui.contains("qualys gui --no-banner\n"), "{gui}");
     assert!(gui.contains("qualys gui --plain\n"), "{gui}");
 }
