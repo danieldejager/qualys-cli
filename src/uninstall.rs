@@ -27,6 +27,10 @@ pub enum Mode {
 pub struct Args {
     pub dry_run: bool,
     pub yes: bool,
+    /// One JSON status object instead of the text inventory.
+    pub json: bool,
+    /// When set with json, write the object here instead of stdout.
+    pub output: Option<PathBuf>,
 }
 
 pub struct Ctx<'a> {
@@ -175,6 +179,9 @@ pub fn remove_binary_hint(exe: &Path, windows: bool) -> String {
 }
 
 pub fn run(mode: Mode, args: &Args, ctx: &mut Ctx) -> Result<Outcome, String> {
+    if args.json {
+        return run_json(mode, args, ctx);
+    }
     let w = |e: std::io::Error| format!("output error: {e}");
     // Refuse before touching anything when no one can confirm.
     if mode == Mode::Uninstall && !args.dry_run && !args.yes && !ctx.is_tty {
@@ -261,6 +268,97 @@ pub fn run(mode: Mode, args: &Args, ctx: &mut Ctx) -> Result<Outcome, String> {
         Outcome::Done
     } else {
         Outcome::Failed(failures.len())
+    })
+}
+
+fn run_json(mode: Mode, args: &Args, ctx: &mut Ctx) -> Result<Outcome, String> {
+    if mode == Mode::Uninstall && !args.dry_run && !args.yes && !ctx.is_tty {
+        return Err(NEED_YES.into());
+    }
+    let inv = inventory(mode, ctx);
+    let command = match mode {
+        Mode::Uninstall => "uninstall",
+        Mode::Logout => "logout",
+    };
+    let mut removed_credentials = Vec::new();
+    let mut removed_paths = Vec::new();
+    let mut failures = Vec::new();
+    let mut note: Option<String> = None;
+    let outcome;
+    if inv.is_empty() {
+        note = Some("Nothing to remove.".into());
+        outcome = if inv.unchecked.is_empty() {
+            "done"
+        } else {
+            "failed"
+        };
+    } else if args.dry_run {
+        note = Some("Dry run: nothing was changed.".into());
+        outcome = "done";
+    } else if mode == Mode::Uninstall
+        && !args.yes
+        && !(ctx.confirm)("Remove all of the above? [y/N] ")
+    {
+        note = Some("Cancelled: nothing was changed.".into());
+        outcome = "cancelled";
+    } else {
+        for a in &inv.accounts {
+            match ctx.store.delete(a) {
+                Ok(_) => removed_credentials.push(a.clone()),
+                Err(e) => failures.push(format!("credential {}: {e}", label(a))),
+            }
+        }
+        if mode == Mode::Uninstall {
+            for d in &inv.dirs {
+                match std::fs::remove_dir_all(d) {
+                    Ok(()) => removed_paths.push(d.display().to_string()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => failures.push(format!("{}: {e}", d.display())),
+                }
+            }
+            for f in &inv.files {
+                match std::fs::remove_file(f) {
+                    Ok(()) => removed_paths.push(f.display().to_string()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => failures.push(format!("{}: {e}", f.display())),
+                }
+            }
+        }
+        for (a, e) in &inv.unchecked {
+            failures.push(format!("could not check {}: {e}", label(a)));
+        }
+        outcome = if failures.is_empty() {
+            "done"
+        } else {
+            "failed"
+        };
+    }
+    let binary_hint = if mode == Mode::Uninstall {
+        ctx.exe
+            .as_ref()
+            .map(|exe| remove_binary_hint(exe, cfg!(windows)))
+    } else {
+        None
+    };
+    let doc = serde_json::json!({
+        "command": command,
+        "outcome": outcome,
+        "dry_run": args.dry_run,
+        "credentials": inv.accounts,
+        "unchecked": inv.unchecked.iter().map(|(a, e)| serde_json::json!({"account": a, "error": e})).collect::<Vec<_>>(),
+        "directories": inv.dirs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "files": inv.files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "removed_credentials": removed_credentials,
+        "removed_paths": removed_paths,
+        "failures": failures,
+        "note": note,
+        "binary_hint": binary_hint,
+    });
+    crate::jsonout::write_json_to(ctx.out, args.output.as_deref(), &doc, "")?;
+    Ok(match outcome {
+        "cancelled" => Outcome::Cancelled,
+        "failed" => Outcome::Failed(failures.len()),
+        _ => Outcome::Done,
     })
 }
 

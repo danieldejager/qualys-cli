@@ -154,13 +154,19 @@ pub fn run(args: &Args) -> Result<(), String> {
                     Err(e) => app.error(format!("Copy failed: {e}")),
                 }
             }
-            Action::Export => {
+            Action::ExportCsv | Action::ExportJson => {
+                let json = matches!(action, Action::ExportJson);
                 let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
                 let r = std::env::current_dir()
                     .map_err(|e| e.to_string())
-                    .and_then(|d| csv::export(&d, &qid, &app.hosts))
-                    .map(|p| p.display().to_string());
-                app.on_exported(r);
+                    .and_then(|d| {
+                        if json {
+                            crate::hosts::export_gui_json(&d, &qid, &app.hosts)
+                        } else {
+                            csv::export(&d, &qid, &app.hosts)
+                        }
+                    });
+                app.on_exported(r.map(|p| p.display().to_string()));
             }
         }
     }

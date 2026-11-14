@@ -36,6 +36,8 @@ pub struct Args {
     pub days: Option<u32>,
     pub trend: bool,
     pub json: bool,
+    /// When set with json, write the document here instead of stdout.
+    pub output: Option<std::path::PathBuf>,
     pub limit: Option<u32>,
     pub ips: Option<String>,
     pub ids: Option<String>,
@@ -762,6 +764,15 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher, now: i64) -> Resu
     }
     let got = hosts::collect(ctx.fetch, &settings, &username, &password, &form, None)?;
     if got.empty {
+        if args.json {
+            let mut report = compute(&[], &sevs, now, days);
+            report.notes.push(
+                "No detections returned: the API answered with an empty body (HTTP 200 or 204)."
+                    .into(),
+            );
+            let text = scrub_secret(&render_json(&report, args.trend), &password);
+            return crate::jsonout::write_text_to(ctx.out, args.output.as_deref(), &text);
+        }
         let w = |e: std::io::Error| format!("output error: {e}");
         return ctx
             .out
@@ -790,15 +801,13 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher, now: i64) -> Resu
             "Warning: TRUNCATED ({t}); figures cover only the hosts fetched. Narrow with --ips or --ids."
         ));
     }
-    let text = if args.json {
-        render_json(&report, args.trend)
-    } else {
-        render_text(&report, args.trend)
-    };
+    if args.json {
+        let text = scrub_secret(&render_json(&report, args.trend), &password);
+        return crate::jsonout::write_text_to(ctx.out, args.output.as_deref(), &text);
+    }
+    let text = scrub_secret(&render_text(&report, args.trend), &password);
     let w = |e: std::io::Error| format!("output error: {e}");
-    ctx.out
-        .write_all(scrub_secret(&text, &password).as_bytes())
-        .map_err(w)
+    ctx.out.write_all(text.as_bytes()).map_err(w)
 }
 
 #[cfg(test)]

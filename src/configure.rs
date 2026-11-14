@@ -19,8 +19,10 @@ pub struct Args {
     pub no_test: bool,
     pub show: bool,
     pub delete: bool,
-    /// With --show, print one JSON document. The password value is never included.
+    /// With --show, print one JSON document. The secret value is never included.
     pub json: bool,
+    /// When set with json, write the document here instead of stdout.
+    pub output: Option<std::path::PathBuf>,
 }
 
 /// Everything with side effects, injected so tests stay hermetic.
@@ -48,7 +50,7 @@ fn w(e: io::Error) -> String {
 pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
     let profile = config::resolve_profile(args.profile.as_deref(), ctx.env);
     if args.show {
-        return show(&profile, args.json, ctx);
+        return show(&profile, args.json, args.output.as_deref(), ctx);
     }
     if args.delete {
         return delete(&profile, ctx);
@@ -278,7 +280,12 @@ struct ShowJson<'a> {
     auth: &'static str,
 }
 
-fn show(profile: &str, json: bool, ctx: &mut Ctx) -> Result<(), String> {
+fn show(
+    profile: &str,
+    json: bool,
+    output: Option<&std::path::Path>,
+    ctx: &mut Ctx,
+) -> Result<(), String> {
     let file = config::load(&ctx.config_path)?;
     let s = config::resolve(profile, &file, ctx.env, &Overrides::default())?;
     let in_file = file.profiles.contains_key(profile);
@@ -321,7 +328,7 @@ fn show(profile: &str, json: bool, ctx: &mut Ctx) -> Result<(), String> {
         } else {
             secret
         };
-        return crate::jsonout::write_json(ctx.out, &doc, &scrubbed_secret);
+        return crate::jsonout::write_json_to(ctx.out, output, &doc, &scrubbed_secret);
     }
     let o = &mut ctx.out;
     writeln!(o, "Config file: {}", ctx.config_path.display()).map_err(w)?;

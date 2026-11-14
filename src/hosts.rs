@@ -56,6 +56,10 @@ pub struct Args {
     pub verbose: bool,
     /// Print one JSON document instead of the text view.
     pub json: bool,
+    /// When set with json, write the document here instead of stdout.
+    pub output: Option<std::path::PathBuf>,
+    /// `csv` or `json`: also write the host table to a new file.
+    pub export: Option<String>,
 }
 
 pub fn parse_status(s: Option<&str>) -> Result<String, String> {
@@ -542,18 +546,29 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
         stopped,
         empty,
     } = collect(ctx.fetch, &settings, &username, &password, &base_form, sink)?;
+    let exported = export_table(args.export.as_deref(), &qid_strs, &hosts)?;
+    if let Some(path) = &exported {
+        if !args.json {
+            eprintln!("Exported hosts to {}", path.display());
+        }
+    }
+    let export_path = exported.map(|p| p.display().to_string());
     if empty {
         if args.json {
             return write_hosts_json(
                 ctx.out,
+                args.output.as_deref(),
                 &qid_strs,
                 &base_form[2].1,
                 &[],
-                None,
-                Some(
-                    "No detections returned: the API answered with an empty body (HTTP 200 or 204)."
-                        .into(),
-                ),
+                HostsJsonExtra {
+                    truncated: None,
+                    note: Some(
+                        "No detections returned: the API answered with an empty body (HTTP 200 or 204)."
+                            .into(),
+                    ),
+                    export_path,
+                },
                 &password,
             );
         }
@@ -580,11 +595,15 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
     if args.json {
         return write_hosts_json(
             ctx.out,
+            args.output.as_deref(),
             &qid_strs,
             &base_form[2].1,
             &hosts,
-            truncated,
-            None,
+            HostsJsonExtra {
+                truncated,
+                note: None,
+                export_path,
+            },
             &password,
         );
     }
@@ -652,23 +671,181 @@ struct HostsJson<'a> {
     status: &'a str,
     truncated: Option<String>,
     note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    export_path: Option<String>,
     hosts: Vec<HostJson<'a>>,
+}
+
+/// `csv` or `json`. Writes a new file and returns its path.
+fn export_table(
+    format: Option<&str>,
+    qids: &[String],
+    hosts: &[Host],
+) -> Result<Option<std::path::PathBuf>, String> {
+    let Some(format) = format else {
+        return Ok(None);
+    };
+    let format = format.to_ascii_lowercase();
+    if format != "csv" && format != "json" {
+        return Err(format!("invalid --export '{format}': use csv or json"));
+    }
+    let dir = std::env::current_dir().map_err(|e| format!("output error: {e}"))?;
+    let stem = if qids.len() == 1 {
+        format!("qid-{}-hosts", qids[0])
+    } else {
+        format!("qids-{}-hosts", qids.join("-"))
+    };
+    let data = if format == "csv" {
+        export_csv(qids, hosts)
+    } else {
+        export_json_text(qids, hosts)
+    };
+    write_fresh(&dir, &stem, &format, data.as_bytes()).map(Some)
+}
+
+fn export_csv(qids: &[String], hosts: &[Host]) -> String {
+    let multi = qids.len() != 1;
+    let mut header = if multi {
+        "QID,".to_string()
+    } else {
+        String::new()
+    };
+    header.push_str("IP,HOSTNAME,OS,LAST_DETECTED,STATUS,HOST_ID\r\n");
+    let mut out = header;
+    for h in hosts {
+        let dets: Vec<&Detection> = h
+            .detections
+            .iter()
+            .filter(|d| qids.is_empty() || qids.contains(&d.qid))
+            .collect();
+        let rows: Vec<&Detection> = if dets.is_empty() { Vec::new() } else { dets };
+        if rows.is_empty() {
+            continue;
+        }
+        for d in rows {
+            if multi {
+                out.push_str(&d.qid);
+                out.push(',');
+            }
+            out.push_str(&csv_cell(&h.ip));
+            out.push(',');
+            out.push_str(&csv_cell(name_of(h)));
+            out.push(',');
+            out.push_str(&csv_cell(&h.os));
+            out.push(',');
+            out.push_str(&csv_cell(&d.last_found));
+            out.push(',');
+            out.push_str(&csv_cell(&d.status));
+            out.push(',');
+            out.push_str(&csv_cell(&h.id));
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
+fn csv_cell(v: &str) -> String {
+    let mut s = String::new();
+    if v.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        s.push('\'');
+    }
+    s.push_str(v);
+    if s.contains([',', '"', '\n', '\r']) || s.starts_with('\'') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
+    }
+}
+
+fn export_json_text(qids: &[String], hosts: &[Host]) -> String {
+    let rows: Vec<serde_json::Value> = hosts
+        .iter()
+        .flat_map(|h| {
+            h.detections
+                .iter()
+                .filter(|d| qids.is_empty() || qids.contains(&d.qid))
+                .map(|d| {
+                    serde_json::json!({
+                        "QID": d.qid,
+                        "IP": h.ip,
+                        "HOSTNAME": name_of(h),
+                        "OS": h.os,
+                        "LAST_DETECTED": d.last_found,
+                        "STATUS": d.status,
+                        "HOST_ID": h.id,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into())
+}
+
+fn write_fresh(
+    dir: &std::path::Path,
+    stem: &str,
+    ext: &str,
+    data: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    for n in 0..=999 {
+        let name = if n == 0 {
+            format!("{stem}.{ext}")
+        } else {
+            format!("{stem}-{n}.{ext}")
+        };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                f.write_all(data)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!(
+        "too many existing {stem} files in {}",
+        dir.display()
+    ))
+}
+
+/// JSON file of the same columns as the GUI CSV export.
+pub fn export_gui_json(
+    dir: &std::path::Path,
+    qid: &str,
+    hosts: &[Host],
+) -> Result<std::path::PathBuf, String> {
+    let data = export_json_text(&[qid.to_string()], hosts);
+    write_fresh(dir, &format!("qid-{qid}-hosts"), "json", data.as_bytes())
+}
+
+struct HostsJsonExtra {
+    truncated: Option<String>,
+    note: Option<String>,
+    export_path: Option<String>,
 }
 
 fn write_hosts_json(
     out: &mut dyn std::io::Write,
+    output: Option<&std::path::Path>,
     qids: &[String],
     status: &str,
     hosts: &[Host],
-    truncated: Option<String>,
-    note: Option<String>,
+    extra: HostsJsonExtra,
     password: &str,
 ) -> Result<(), String> {
     let doc = HostsJson {
         qids,
         status,
-        truncated,
-        note,
+        truncated: extra.truncated,
+        note: extra.note,
+        export_path: extra.export_path,
         hosts: hosts
             .iter()
             .map(|h| HostJson {
@@ -700,7 +877,7 @@ fn write_hosts_json(
             })
             .collect(),
     };
-    crate::jsonout::write_json(out, &doc, password)
+    crate::jsonout::write_json_to(out, output, &doc, password)
 }
 
 #[cfg(test)]
@@ -1295,5 +1472,33 @@ mod tests {
         assert_eq!(v["hosts"][0]["detections"][0]["severity_label"], "Critical");
         assert_eq!(v["hosts"][0]["detections"][0]["type"], "Confirmed");
         assert!(v["truncated"].is_null());
+    }
+
+    #[test]
+    fn export_csv_and_json_share_columns() {
+        let hosts = vec![Host {
+            id: "h1".into(),
+            ip: "192.0.2.10".into(),
+            os: "ExampleOS".into(),
+            dns: "host-a.example.invalid".into(),
+            detections: vec![Detection {
+                qid: "900001".into(),
+                status: "Active".into(),
+                last_found: "2026-01-02".into(),
+                ..Detection::default()
+            }],
+            ..Host::default()
+        }];
+        let csv = export_csv(&["900001".into()], &hosts);
+        assert!(csv.starts_with("IP,HOSTNAME,OS,LAST_DETECTED,STATUS,HOST_ID\r\n"));
+        assert!(!csv.contains("QID,"));
+        assert!(csv.contains("192.0.2.10,host-a.example.invalid,ExampleOS,2026-01-02,Active,h1"));
+        let multi = export_csv(&["900001".into(), "900002".into()], &hosts);
+        assert!(multi.starts_with("QID,IP,"));
+        let json = export_json_text(&["900001".into()], &hosts);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v[0]["QID"], "900001");
+        assert_eq!(v[0]["HOSTNAME"], "host-a.example.invalid");
+        assert_eq!(v[0]["HOST_ID"], "h1");
     }
 }
