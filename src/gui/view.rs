@@ -70,7 +70,7 @@ impl Theme {
     }
 }
 
-/// "v1.0" from crate version 1.0.0 (major.minor).
+/// "v1.0" from crate version 1.0.1 (major.minor).
 pub fn short_version() -> String {
     let v = env!("CARGO_PKG_VERSION");
     let mut it = v.split('.');
