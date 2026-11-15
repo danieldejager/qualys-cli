@@ -1,0 +1,218 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "StatsDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "avg_days_to_fix": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "change": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "fix_rate_pct": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fixed": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "growth_pct": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "new": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "not_patched": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "open_end": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "open_in_window": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "open_points": {
+          "items": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "open_start": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "reopened": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "severity": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "weeks": {
+          "items": {
+            "$ref": "#/definitions/WeekDoc"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "change",
+        "fixed",
+        "new",
+        "not_patched",
+        "open_end",
+        "open_in_window",
+        "open_start",
+        "reopened"
+      ],
+      "type": "object"
+    },
+    "WeekDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "fixed": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "net": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "new": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "open": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "reopened": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "week_start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fixed",
+        "net",
+        "new",
+        "open",
+        "reopened",
+        "week_start"
+      ],
+      "type": "object"
+    },
+    "WindowDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "days": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "end": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "days",
+        "end",
+        "start"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "combined": {
+      "$ref": "#/definitions/StatsDoc"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "severities": {
+      "items": {
+        "$ref": "#/definitions/StatsDoc"
+      },
+      "type": "array"
+    },
+    "source": {
+      "type": "string"
+    },
+    "statuses": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "window": {
+      "$ref": "#/definitions/WindowDoc"
+    }
+  },
+  "required": [
+    "combined",
+    "notes",
+    "severities",
+    "source",
+    "statuses",
+    "window"
+  ],
+  "title": "TrendDoc",
+  "type": "object"
+}

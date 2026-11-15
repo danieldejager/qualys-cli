@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "UncheckedDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "account",
+        "error"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "`qualys uninstall --json` and `qualys logout --json`.",
+  "properties": {
+    "binary_hint": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "command": {
+      "type": "string"
+    },
+    "credentials": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "directories": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "failures": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "files": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "outcome": {
+      "type": "string"
+    },
+    "removed_credentials": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "removed_paths": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "unchecked": {
+      "items": {
+        "$ref": "#/definitions/UncheckedDoc"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "credentials",
+    "directories",
+    "dry_run",
+    "failures",
+    "files",
+    "outcome",
+    "removed_credentials",
+    "removed_paths",
+    "unchecked"
+  ],
+  "title": "RemoveDoc",
+  "type": "object"
+}

@@ -1658,6 +1658,7 @@ mod tests {
         out.result.unwrap();
         assert!(!out.stdout.contains(PW), "{}", out.stdout);
         let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        crate::jsonschema::check_named("hosts", &v).unwrap();
         assert_eq!(v["qids"][0], "900001");
         assert_eq!(v["hosts"][0]["ip"], "192.0.2.10");
         assert_eq!(v["hosts"][0]["dns"], "host-a.example.invalid");
