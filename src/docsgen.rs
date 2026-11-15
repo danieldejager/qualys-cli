@@ -27,7 +27,8 @@ pub fn generate(check: bool) -> Result<(), String> {
                     path.display()
                 )
             })?;
-            if on_disk != *text {
+            // A Windows checkout may store LF files as CRLF.
+            if on_disk.replace("\r\n", "\n") != text.replace("\r\n", "\n") {
                 return Err(format!(
                     "{} is stale; run cargo run --bin gen-docs",
                     path.display()
