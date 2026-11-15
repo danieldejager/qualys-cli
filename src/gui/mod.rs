@@ -57,6 +57,19 @@ pub fn load(
                 vulns,
             })
         }
+        Query::Tags { names, match_mode } => {
+            let mut form = hosts::detection_form(&[], hosts::DEFAULT_STATUS, hosts::DEFAULT_LIMIT);
+            hosts::apply_tags(&mut form, names, match_mode);
+            let Collected {
+                hosts, truncated, ..
+            } = hosts::collect(det_fetch, settings, username, password, &form, None)?;
+            Ok(Loaded::Tags {
+                names: names.clone(),
+                match_mode: match_mode.clone(),
+                hosts,
+                truncated,
+            })
+        }
         Query::Qid(q) => {
             let ids = q.to_string();
             let form = [
@@ -172,7 +185,11 @@ pub fn run(args: &Args) -> Result<(), String> {
                 let r = std::env::current_dir()
                     .map_err(|e| e.to_string())
                     .and_then(|d| {
-                        if json {
+                        if app.vuln.is_none() && !app.tags.is_empty() {
+                            let stem = crate::hosts::export_stem(&[], &app.tags);
+                            let ext = if json { "json" } else { "csv" };
+                            crate::hosts::export_named(&d, &stem, &[], &app.hosts, ext)
+                        } else if json {
                             crate::hosts::export_gui_json(&d, &qid, &app.hosts)
                         } else {
                             csv::export(&d, &qid, &app.hosts)
@@ -280,6 +297,45 @@ mod tests {
         assert_eq!(vuln.title, "Synthetic Example Remote Code Execution");
         assert_eq!(hosts.len(), 3);
         assert_eq!(truncated, None);
+    }
+
+    #[test]
+    fn tag_lookup_sends_host_list_detection_tag_params() {
+        let kb_fetch = never;
+        let det_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            assert!(!f.iter().any(|(k, _)| *k == "qids"));
+            assert!(f.contains(&("use_tags", "1")));
+            assert!(f.contains(&("tag_set_by", "name")));
+            assert!(f.contains(&("tag_include_selector", "all")));
+            assert!(f.contains(&("tag_set_include", "Web,Database")));
+            assert!(f.contains(&("status", "New,Active,Re-Opened")));
+            assert!(f.contains(&("output_format", "XML")));
+            Ok((200, HOSTS.to_string()))
+        };
+        let r = load(
+            &Query::Tags {
+                names: vec!["Web".into(), "Database".into()],
+                match_mode: "all".into(),
+            },
+            &kb_fetch,
+            &det_fetch,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap();
+        let Loaded::Tags {
+            names,
+            match_mode,
+            hosts,
+            ..
+        } = r
+        else {
+            panic!()
+        };
+        assert_eq!(names, ["Web", "Database"]);
+        assert_eq!(match_mode, "all");
+        assert_eq!(hosts.len(), 3);
     }
 
     #[test]

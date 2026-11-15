@@ -7,8 +7,8 @@ use crate::hosts::Host;
 use crate::kb::Vuln;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-/// Longest search input accepted (a CVE id is at most about 20 chars).
-pub const MAX_INPUT: usize = 24;
+/// Longest search input. A tag list needs more room than a CVE id.
+pub const MAX_INPUT: usize = 64;
 
 /// A validated search.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,14 +16,35 @@ pub enum Query {
     Qid(u64),
     /// Normalised to upper case, for example CVE-2024-12345.
     Cve(String),
+    /// Asset tag names. `match_mode` is `any` or `all`.
+    Tags {
+        names: Vec<String>,
+        match_mode: String,
+    },
 }
 
 /// Parse search input: digits are a QID, CVE-YYYY-NNNN (4 or more digits
-/// in the last part, any case) is a CVE id. Anything else is an error.
+/// in the last part, any case) is a CVE id, and `tag:Name` or
+/// `tag:all:Name,Other` is an asset-tag search. Anything else is an error.
 pub fn parse_query(input: &str) -> Result<Query, String> {
     let s = input.trim();
     if s.is_empty() {
-        return Err("type a QID (digits) or a CVE id (CVE-YYYY-NNNN)".into());
+        return Err("type a QID (digits), a CVE id (CVE-YYYY-NNNN), or tag:Name".into());
+    }
+    if let Some(rest) = strip_prefix_ignore_case(s, "tag:") {
+        let (mode, names_src) = if let Some(r) = strip_prefix_ignore_case(rest, "all:") {
+            ("all", r)
+        } else if let Some(r) = strip_prefix_ignore_case(rest, "any:") {
+            ("any", r)
+        } else {
+            ("any", rest)
+        };
+        let names = crate::hosts::parse_tag_names(&[names_src.to_string()])
+            .map_err(|e| format!("invalid tag search '{s}': {e}"))?;
+        return Ok(Query::Tags {
+            names,
+            match_mode: mode.into(),
+        });
     }
     if s.bytes().all(|b| b.is_ascii_digit()) {
         let n: u64 = s
@@ -35,8 +56,36 @@ pub fn parse_query(input: &str) -> Result<Query, String> {
         return Ok(Query::Qid(n));
     }
     crate::kb::parse_cve(s).map(Query::Cve).map_err(|_| {
-        format!("invalid search '{s}': use a QID (digits) or a CVE id (CVE-YYYY-NNNN)")
+        format!("invalid search '{s}': use a QID (digits), a CVE id (CVE-YYYY-NNNN), or tag:Name")
     })
+}
+
+fn strip_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+/// Character to append to the search box, or none when the key is not
+/// part of a QID, CVE id, or `tag:` search. Tag names keep their case.
+pub fn search_char(input: &str, c: char) -> Option<char> {
+    let low = input.to_ascii_lowercase();
+    if low.starts_with("tag:") {
+        return (c.is_ascii_alphanumeric() || " ,._+-/()".contains(c)).then_some(c);
+    }
+    if low == "tag" && c == ':' {
+        return Some(':');
+    }
+    let next = format!("{low}{}", c.to_ascii_lowercase());
+    if "tag".starts_with(&next) && !c.is_ascii_digit() {
+        return Some(c.to_ascii_uppercase());
+    }
+    if c.is_ascii_digit() || "CVE-".contains(c.to_ascii_uppercase()) {
+        return Some(c.to_ascii_uppercase());
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +133,13 @@ pub enum Loaded {
         hosts: Vec<Host>,
         truncated: Option<String>,
     },
+    /// Hosts that carry the asset tags. No single QID.
+    Tags {
+        names: Vec<String>,
+        match_mode: String,
+        hosts: Vec<Host>,
+        truncated: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +158,10 @@ pub struct App {
     pub hosts: Vec<Host>,
     pub truncated: Option<String>,
     pub sel: usize,
+    /// Asset tags for a tag search. Empty during a QID or CVE lookup.
+    pub tags: Vec<String>,
+    /// `any` or `all` when `tags` is non-empty.
+    pub tag_match: String,
     /// Rows visible in the current list, set by the renderer (PageUp/Down).
     pub page_rows: usize,
     /// E was pressed; the next key picks CSV or JSON.
@@ -114,7 +174,7 @@ impl Default for App {
     }
 }
 
-pub const SEARCH_HINT: &str = "Type a QID or CVE id and press ENTER";
+pub const SEARCH_HINT: &str = "Type a QID, CVE id, or tag:Name and press ENTER";
 
 impl App {
     pub fn new() -> Self {
@@ -132,6 +192,8 @@ impl App {
             hosts: Vec::new(),
             truncated: None,
             sel: 0,
+            tags: Vec::new(),
+            tag_match: String::new(),
             page_rows: 8,
             choosing_export: false,
         }
@@ -162,6 +224,12 @@ impl App {
         let what = match &query {
             Query::Qid(q) => format!("Loading QID {q} and affected hosts..."),
             Query::Cve(c) => format!("Looking up {c} in the Knowledge Base..."),
+            Query::Tags { names, match_mode } => {
+                format!(
+                    "Loading hosts tagged {} ({match_mode})...",
+                    names.join(", ")
+                )
+            }
         };
         self.status = what;
         self.status_kind = StatusKind::Loading;
@@ -232,9 +300,10 @@ impl App {
                 Action::None
             }
             KeyCode::Char(c) => {
-                let allowed = c.is_ascii_digit() || "cveCVE-".contains(c);
-                if allowed && self.input.len() < MAX_INPUT && !self.loading() {
-                    self.input.push(c.to_ascii_uppercase());
+                if let Some(ch) = search_char(&self.input, c) {
+                    if self.input.len() < MAX_INPUT && !self.loading() {
+                        self.input.push(ch);
+                    }
                 }
                 Action::None
             }
@@ -435,7 +504,32 @@ impl App {
                     (None, 0) => "No hosts with an open detection for this QID".to_string(),
                     (None, n) => format!("{n} hosts loaded"),
                 };
+                self.tags.clear();
+                self.tag_match.clear();
                 self.vuln = Some(*vuln);
+                self.hosts = hosts;
+                self.truncated = truncated;
+                self.sel = 0;
+                self.screen = Screen::Detail;
+                self.info(msg);
+                Action::None
+            }
+            Ok(Loaded::Tags {
+                names,
+                match_mode,
+                hosts,
+                truncated,
+            }) => {
+                self.vuln = None;
+                self.cve = None;
+                self.picks.clear();
+                self.tags = names.clone();
+                self.tag_match = match_mode.clone();
+                let msg = match (&truncated, hosts.len()) {
+                    (Some(t), n) => format!("{n} hosts loaded, TRUNCATED: {t}"),
+                    (None, 0) => format!("No hosts tagged {} ({match_mode})", names.join(", ")),
+                    (None, n) => format!("{n} hosts tagged {} ({match_mode})", names.join(", ")),
+                };
                 self.hosts = hosts;
                 self.truncated = truncated;
                 self.sel = 0;
@@ -539,6 +633,23 @@ mod tests {
         ] {
             assert!(parse_query(bad).is_err(), "{bad}");
         }
+        assert_eq!(
+            parse_query("tag:Web"),
+            Ok(Query::Tags {
+                names: vec!["Web".into()],
+                match_mode: "any".into(),
+            })
+        );
+        assert_eq!(
+            parse_query("TAG:all:Web,Database"),
+            Ok(Query::Tags {
+                names: vec!["Web".into(), "Database".into()],
+                match_mode: "all".into(),
+            })
+        );
+        let mut a = App::new();
+        typ(&mut a, "tag:Web");
+        assert_eq!(a.input, "TAG:Web");
     }
 
     #[test]

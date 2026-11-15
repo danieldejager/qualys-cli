@@ -58,9 +58,7 @@ fn hosts_help_has_cve_examples() {
             "{form:?}"
         );
         assert!(out.contains("qualys hosts --cve CVE-2024-12345,CVE-2023-4567"));
-        assert!(
-            out.contains("Exactly one of --qid, --cve or --status (with no value) is required.")
-        );
+        assert!(out.contains("One of --qid, --cve, --tag or --status (with no value) is required."));
     }
 }
 
@@ -96,6 +94,8 @@ fn hosts_help_has_status_mode_flags_and_examples() {
             "--days <N>",
             "--trend",
             "--json",
+            "--tag <NAME[,NAME...]>",
+            "--tag-match <any|all>",
             "--verbose",
         ] {
             assert!(out.contains(flag), "{form:?} lacks {flag}\n{out}");
