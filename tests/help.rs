@@ -26,7 +26,16 @@ fn assert_full_help(args: &[&str]) {
     );
 }
 
-const SUBCOMMANDS: &[&str] = &["configure", "kb", "hosts", "gui", "uninstall", "logout"];
+const SUBCOMMANDS: &[&str] = &[
+    "configure",
+    "kb",
+    "hosts",
+    "gui",
+    "uninstall",
+    "logout",
+    "docs",
+    "swagger",
+];
 
 #[test]
 fn top_level_help_forms() {
@@ -356,4 +365,38 @@ fn uninstall_without_tty_or_yes_refuses() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("pass --yes"), "{err}");
     assert!(o.stdout.is_empty());
+}
+
+#[test]
+fn docs_api_path_only_writes_the_embedded_page() {
+    let o = qualys(&["docs", "api", "--path-only"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let path = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(html.contains("SwaggerUIBundle"), "{path}");
+    let dir = std::path::Path::new(&path).parent().unwrap();
+    let yaml = std::fs::read_to_string(dir.join("qualys-api.yaml")).unwrap();
+    assert!(yaml.contains("tag_set_include"));
+    assert!(dir.join("vendor/swagger-ui-bundle.js").is_file());
+    assert!(dir.join("vendor/swagger-ui.css").is_file());
+
+    let alias = qualys(&["swagger", "show", "--json", "--path-only"]);
+    assert!(
+        alias.status.success(),
+        "{}",
+        String::from_utf8_lossy(&alias.stderr)
+    );
+    let text = String::from_utf8_lossy(&alias.stdout);
+    assert!(text.contains("\"path\""), "{text}");
+    assert!(text.contains("index.html"), "{text}");
+}
+
+#[test]
+fn docs_cli_path_only_writes_html() {
+    let o = qualys(&["docs", "cli", "--path-only"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let path = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(html.contains("qualys CLI reference"), "{path}");
+    assert!(html.contains("Exit codes"));
 }
