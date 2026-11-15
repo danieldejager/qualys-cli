@@ -86,6 +86,8 @@ jobs:
     name: macos-universal
     needs: version
     runs-on: macos-latest
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -96,7 +98,8 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: cargo build --release --locked --target aarch64-apple-darwin
       - run: cargo build --release --locked --target x86_64-apple-darwin
-      - name: Package a universal binary
+      - name: Build a universal binary
+        id: binary
         run: |
           name="qualys-${GITHUB_REF_NAME}-macos-universal"
           mkdir "$name"
@@ -108,6 +111,52 @@ jobs:
           echo "$info"
           echo "$info" | grep -q x86_64
           echo "$info" | grep -q arm64
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "bin=$name/qualys" >> "$GITHUB_OUTPUT"
+      - name: Sign and notarize
+        id: sign
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          bin="${{ steps.binary.outputs.bin }}"
+          if [ -z "$MACOS_CERT_P12" ] || [ -z "$MACOS_CERT_PASSWORD" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "macOS signing skipped: MACOS_CERT_P12, MACOS_CERT_PASSWORD, APPLE_ID, APPLE_APP_PASSWORD, or APPLE_TEAM_ID is not set"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_pass="$(openssl rand -base64 32)"
+          cleanup() {
+            rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/qualys-notarize.zip"
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          security create-keychain -p "$keychain_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_pass" "$keychain"
+          printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          codesign --timestamp --options runtime --keychain "$keychain" -s "Developer ID Application" "$bin"
+          codesign -dv --verbose=4 "$bin"
+          ditto -c -k --keepParent "$bin" "$RUNNER_TEMP/qualys-notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/qualys-notarize.zip" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          xcrun stapler staple "$bin"
+          codesign -dv --verbose=2 "$bin"
+          spctl --assess --type execute --verbose=4 "$bin"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Package the archive
+        run: |
+          name="${{ steps.binary.outputs.name }}"
           cp LICENSE README.md "$name/"
           tar -czf "${name}.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -136,6 +185,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          signed="${{ needs.macos.outputs.signed }}"
+          mac_line="- macOS (Apple Silicon and Intel): unpack qualys-${tag}-macos-universal.tar.gz. The binary is one universal file with arm64 and x86_64 slices."
+          if [ "$signed" != "true" ]; then
+            mac_line="${mac_line} It is unsigned. After unpacking, run: xattr -d com.apple.quarantine ./qualys"
+          fi
           cat > notes.md << EOF
           ${tag}.
 
@@ -143,7 +197,7 @@ jobs:
 
           Install:
           - Linux x86_64: unpack qualys-${tag}-linux-x86_64.tar.gz. The qualys binary links libdbus for Secret Service.
-          - macOS (Apple Silicon and Intel): unpack qualys-${tag}-macos-universal.tar.gz. The binary is one universal file with arm64 and x86_64 slices. It is unsigned. After unpacking, run: xattr -d com.apple.quarantine ./qualys
+          ${mac_line}
           - Windows x86_64 (AMD and Intel 64-bit): unpack qualys-${tag}-windows-x86_64.zip. If SmartScreen appears, choose More info, then Run anyway.
           - SHA256SUMS lists the SHA-256 of those three archives.
           EOF
