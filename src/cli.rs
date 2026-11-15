@@ -1,5 +1,6 @@
 use crate::{
-    banner, config, configure, conntest, gui, hosts, jsonout, kb, secrets, trend, uninstall,
+    banner, config, configure, conntest, docsview, gui, hosts, jsonout, kb, secrets, trend,
+    uninstall,
 };
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
@@ -54,6 +55,48 @@ enum Command {
     /// Remove only the stored credentials (keeps config and cache)
     #[command(after_long_help = LOGOUT_EXAMPLES)]
     Logout(LogoutCmd),
+    /// Open the offline API page or the CLI reference
+    #[command(after_long_help = DOCS_EXAMPLES)]
+    Docs(DocsArgs),
+    /// Open the offline Swagger page (`qualys docs api`)
+    #[command(after_long_help = SWAGGER_EXAMPLES)]
+    Swagger(SwaggerArgs),
+}
+
+#[derive(ClapArgs)]
+struct DocsArgs {
+    #[command(subcommand)]
+    command: DocsCmd,
+}
+
+#[derive(ClapArgs)]
+struct SwaggerArgs {
+    #[command(subcommand)]
+    command: SwaggerCmd,
+}
+
+#[derive(Subcommand)]
+enum DocsCmd {
+    /// Write the Swagger page and open it in the browser
+    #[command(after_long_help = DOCS_API_EXAMPLES)]
+    Api(DocsOpenCmd),
+    /// Write the CLI reference and open it in the browser
+    #[command(after_long_help = DOCS_CLI_EXAMPLES)]
+    Cli(DocsOpenCmd),
+}
+
+#[derive(Subcommand)]
+enum SwaggerCmd {
+    /// Write the Swagger page and open it in the browser
+    #[command(after_long_help = SWAGGER_SHOW_EXAMPLES)]
+    Show(DocsOpenCmd),
+}
+
+#[derive(ClapArgs)]
+struct DocsOpenCmd {
+    /// Print the HTML path and do not launch a browser
+    #[arg(long)]
+    path_only: bool,
 }
 
 const TOP_EXAMPLES: &str = "\
@@ -91,7 +134,11 @@ Examples:
 
   # Help for any command, either form
   qualys help hosts
-  qualys hosts help";
+  qualys hosts help
+
+  # Offline Swagger page, or the CLI reference, without opening a browser
+  qualys docs api --path-only
+  qualys docs cli --path-only";
 
 const CONFIGURE_EXAMPLES: &str = "\
 Examples:
@@ -289,6 +336,68 @@ Examples:
 Only keystore entries are removed; config.toml stays, so qualys configure
 can store a password again. Logout does not prompt because nothing else is
 touched; --yes is accepted for scripts.";
+
+const DOCS_EXAMPLES: &str = "\
+Examples:
+  # Open the offline Swagger page
+  qualys docs api
+
+  # Open the CLI reference
+  qualys docs cli
+
+  # Print the HTML path and do not launch a browser
+  qualys docs api --path-only
+  qualys docs cli --json --path-only";
+
+const DOCS_API_EXAMPLES: &str = "\
+Examples:
+  # Open the Swagger page in the default browser
+  qualys docs api
+
+  # Same page under the other name
+  qualys swagger show
+
+  # Headless: print the path of the written index.html
+  qualys docs api --path-only
+
+  # The path as one JSON object
+  qualys docs api --json --path-only
+
+The page, the OpenAPI file and the Swagger UI scripts are compiled into
+the program. They are written under the per-user cache directory and
+opened with xdg-open, open, or start. Nothing is downloaded.
+--path-only does not launch a browser. If no browser can be launched,
+the path is printed and the exit code is 1.";
+
+const DOCS_CLI_EXAMPLES: &str = "\
+Examples:
+  # Open the CLI reference in the browser
+  qualys docs cli
+
+  # Print the HTML path only
+  qualys docs cli --path-only
+
+  # The path as JSON
+  qualys docs cli --json";
+
+const SWAGGER_EXAMPLES: &str = "\
+Examples:
+  # Open the offline Swagger page
+  qualys swagger show
+
+  # Print the path and do not launch a browser
+  qualys swagger show --path-only";
+
+const SWAGGER_SHOW_EXAMPLES: &str = "\
+Examples:
+  # Open the Swagger page. Same files as qualys docs api
+  qualys swagger show
+
+  # Headless: print the path of index.html
+  qualys swagger show --path-only
+
+  # The path as one JSON object
+  qualys swagger show --json --path-only";
 
 #[derive(ClapArgs)]
 struct UninstallCmd {
@@ -512,6 +621,28 @@ fn print_help_for(path: &[String]) {
     let _ = cmd.print_long_help();
 }
 
+fn run_docs(
+    page: docsview::Page,
+    path_only: bool,
+    json: bool,
+    output: Option<PathBuf>,
+) -> ExitCode {
+    let dir = docsview::page_dir(page);
+    let mut out = io::stdout();
+    match docsview::show(
+        page,
+        path_only,
+        json,
+        output.as_deref(),
+        &dir,
+        docsview::open_in_browser,
+        &mut out,
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(json, &e),
+    }
+}
+
 fn fail(json: bool, msg: &str) -> ExitCode {
     report(json, msg);
     ExitCode::FAILURE
@@ -602,6 +733,15 @@ pub fn main() -> ExitCode {
         Command::Logout(l) => {
             return run_remove(uninstall::Mode::Logout, l.dry_run, l.yes, json, output)
         }
+        Command::Docs(DocsArgs {
+            command: DocsCmd::Api(o),
+        }) => return run_docs(docsview::Page::Api, o.path_only, json, output),
+        Command::Docs(DocsArgs {
+            command: DocsCmd::Cli(o),
+        }) => return run_docs(docsview::Page::Cli, o.path_only, json, output),
+        Command::Swagger(SwaggerArgs {
+            command: SwaggerCmd::Show(o),
+        }) => return run_docs(docsview::Page::Api, o.path_only, json, output),
     };
     let any_value_flag = c.url.is_some() || c.username.is_some() || c.password_stdin;
     let interactive = io::stdin().is_terminal() && !any_value_flag;
@@ -915,6 +1055,11 @@ mod tests {
             GUI_EXAMPLES,
             UNINSTALL_EXAMPLES,
             LOGOUT_EXAMPLES,
+            DOCS_EXAMPLES,
+            DOCS_API_EXAMPLES,
+            DOCS_CLI_EXAMPLES,
+            SWAGGER_EXAMPLES,
+            SWAGGER_SHOW_EXAMPLES,
         ] {
             for line in ex.lines().map(str::trim) {
                 let cmd = line.rsplit("| ").next().unwrap_or(line);

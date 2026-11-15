@@ -80,6 +80,10 @@ Examples:
   qualys help hosts
   qualys hosts help
 
+  # Offline Swagger page, or the CLI reference, without opening a browser
+  qualys docs api --path-only
+  qualys docs cli --path-only
+
 ## `qualys configure`
 
 Set up API settings and credentials, test the connection, then save
@@ -383,4 +387,119 @@ Examples:
 Only keystore entries are removed; config.toml stays, so qualys configure
 can store a password again. Logout does not prompt because nothing else is
 touched; --yes is accepted for scripts.
+
+## `qualys docs`
+
+Open the offline API page or the CLI reference
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Examples
+
+Examples:
+  # Open the offline Swagger page
+  qualys docs api
+
+  # Open the CLI reference
+  qualys docs cli
+
+  # Print the HTML path and do not launch a browser
+  qualys docs api --path-only
+  qualys docs cli --json --path-only
+
+## `qualys docs api`
+
+Write the Swagger page and open it in the browser
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--path-only` | Print the HTML path and do not launch a browser |
+
+### Examples
+
+Examples:
+  # Open the Swagger page in the default browser
+  qualys docs api
+
+  # Same page under the other name
+  qualys swagger show
+
+  # Headless: print the path of the written index.html
+  qualys docs api --path-only
+
+  # The path as one JSON object
+  qualys docs api --json --path-only
+
+The page, the OpenAPI file and the Swagger UI scripts are compiled into
+the program. They are written under the per-user cache directory and
+opened with xdg-open, open, or start. Nothing is downloaded.
+--path-only does not launch a browser. If no browser can be launched,
+the path is printed and the exit code is 1.
+
+## `qualys docs cli`
+
+Write the CLI reference and open it in the browser
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--path-only` | Print the HTML path and do not launch a browser |
+
+### Examples
+
+Examples:
+  # Open the CLI reference in the browser
+  qualys docs cli
+
+  # Print the HTML path only
+  qualys docs cli --path-only
+
+  # The path as JSON
+  qualys docs cli --json
+
+## `qualys swagger`
+
+Open the offline Swagger page (`qualys docs api`)
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Examples
+
+Examples:
+  # Open the offline Swagger page
+  qualys swagger show
+
+  # Print the path and do not launch a browser
+  qualys swagger show --path-only
+
+## `qualys swagger show`
+
+Write the Swagger page and open it in the browser
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--path-only` | Print the HTML path and do not launch a browser |
+
+### Examples
+
+Examples:
+  # Open the Swagger page. Same files as qualys docs api
+  qualys swagger show
+
+  # Headless: print the path of index.html
+  qualys swagger show --path-only
+
+  # The path as one JSON object
+  qualys swagger show --json --path-only
 
