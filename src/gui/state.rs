@@ -64,7 +64,10 @@ pub enum Action {
         id: u64,
         query: Query,
     },
-    Export,
+    /// CSV file, same columns as before.
+    ExportCsv,
+    /// JSON file of those columns.
+    ExportJson,
     /// Text for an OSC 52 copy. The host table copies the selected IP.
     /// Host detail copies every IP, one per line.
     Copy(String),
@@ -101,6 +104,8 @@ pub struct App {
     pub sel: usize,
     /// Rows visible in the current list, set by the renderer (PageUp/Down).
     pub page_rows: usize,
+    /// E was pressed; the next key picks CSV or JSON.
+    pub choosing_export: bool,
 }
 
 impl Default for App {
@@ -128,6 +133,7 @@ impl App {
             truncated: None,
             sel: 0,
             page_rows: 8,
+            choosing_export: false,
         }
     }
 
@@ -182,6 +188,9 @@ impl App {
         }
         if let KeyCode::Char('q') | KeyCode::Char('Q') = k.code {
             return Action::Quit;
+        }
+        if self.choosing_export {
+            return self.key_export_choice(k.code);
         }
         match self.screen {
             Screen::Search => self.key_search(k.code),
@@ -291,6 +300,38 @@ impl App {
         }
     }
 
+    fn begin_export(&mut self, n: usize) -> Action {
+        if n == 0 {
+            self.error("No hosts to export");
+            return Action::None;
+        }
+        self.choosing_export = true;
+        self.info("Export: C writes CSV, J writes JSON, ESC cancels");
+        Action::None
+    }
+
+    fn key_export_choice(&mut self, code: KeyCode) -> Action {
+        match code {
+            KeyCode::Char('c') | KeyCode::Char('C') => {
+                self.choosing_export = false;
+                Action::ExportCsv
+            }
+            KeyCode::Char('j') | KeyCode::Char('J') => {
+                self.choosing_export = false;
+                Action::ExportJson
+            }
+            KeyCode::Esc => {
+                self.choosing_export = false;
+                self.info("");
+                Action::None
+            }
+            _ => {
+                self.info("Export: C writes CSV, J writes JSON, ESC cancels");
+                Action::None
+            }
+        }
+    }
+
     fn key_detail(&mut self, code: KeyCode) -> Action {
         let n = self.hosts.len();
         match code {
@@ -314,14 +355,7 @@ impl App {
                 self.new_search();
                 Action::None
             }
-            KeyCode::Char('e') | KeyCode::Char('E') => {
-                if n == 0 {
-                    self.error("No hosts to export");
-                    Action::None
-                } else {
-                    Action::Export
-                }
-            }
+            KeyCode::Char('e') | KeyCode::Char('E') => self.begin_export(n),
             KeyCode::Char('c') | KeyCode::Char('C') => self.copy_selected(),
             c => {
                 self.sel = move_sel(self.sel, n, self.page_rows, c);
@@ -341,7 +375,7 @@ impl App {
                 self.new_search();
                 Action::None
             }
-            KeyCode::Char('e') | KeyCode::Char('E') => Action::Export,
+            KeyCode::Char('e') | KeyCode::Char('E') => self.begin_export(self.hosts.len()),
             KeyCode::Char('c') | KeyCode::Char('C') => self.copy_all(),
             c => {
                 // Up/Down step through hosts without leaving the host view.
@@ -582,10 +616,13 @@ mod tests {
         assert_eq!(a.sel, 0);
         a.on_key(key(KeyCode::Enter));
         assert_eq!(a.screen, Screen::HostDetail);
-        assert_eq!(a.on_key(key(KeyCode::Char('e'))), Action::Export);
+        assert_eq!(a.on_key(key(KeyCode::Char('e'))), Action::None);
+        assert!(a.choosing_export);
+        assert_eq!(a.on_key(key(KeyCode::Char('c'))), Action::ExportCsv);
         a.on_key(key(KeyCode::Esc));
         assert_eq!(a.screen, Screen::Detail);
-        assert_eq!(a.on_key(key(KeyCode::Char('E'))), Action::Export);
+        assert_eq!(a.on_key(key(KeyCode::Char('E'))), Action::None);
+        assert_eq!(a.on_key(key(KeyCode::Char('j'))), Action::ExportJson);
         a.on_key(key(KeyCode::Char('/')));
         assert_eq!(a.screen, Screen::Search);
         assert!(a.input.is_empty());

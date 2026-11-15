@@ -12,7 +12,7 @@ Early build. `qualys configure`, `qualys kb`, `qualys hosts` (QID, CVE and `--st
 - Works on Ubuntu, macOS and Windows x64 (x86_64-pc-windows-msvc).
 - Endpoints and API settings are fully configurable: config file, then environment variable overrides, then command line flags (lowest to highest precedence).
 - Secrets are stored properly in the OS keychain (macOS Keychain, Linux Secret Service/libsecret, Windows Credential Manager), with an environment variable fallback for headless use. Secrets are never stored in the config file or the repo, and never logged.
-- Highly configurable: colours/theme, columns, banner on/off, plain output mode for piping, export to CSV.
+- Highly configurable: colours/theme, columns, banner on/off, plain output mode for piping, export to CSV or JSON.
 - Retro DOS blue theme with double-line borders and a banner built from the logo.
 - One screen interactive view, plus a `--plain` mode.
 
@@ -50,7 +50,9 @@ Data and help go to stdout. Errors go to stderr and start with `error:`.
 
 ## JSON output
 
-`qualys kb --json`, `qualys hosts --qid ... --json`, `qualys hosts --cve ... --json`, `qualys hosts --status --json` and `qualys configure --show --json` each print one JSON document on stdout. Errors stay on stderr. `--json` cannot be combined with `--raw`.
+`--json` works on every command. Stdout is one JSON document and nothing else (no banner). `--output FILE` or `-o FILE` writes that document to a file and leaves stdout empty; it implies `--json`. Errors go to stderr. With `--json` they are objects `{"error":"..."}`. `--json` cannot be combined with `--raw`. `qualys gui --json` exits with that error object because the screen is interactive.
+
+`qualys kb --json`, `qualys hosts --qid` or `--cve` or `--status --json`, `qualys configure --show --json`, and `qualys uninstall` or `logout --json` are the documents. Uninstall and logout report a status object (`command`, `outcome`, `dry_run`, what was found and removed). `qualys hosts --export csv` or `--export json` also writes the host table to a new file (`qid-<QID>-hosts.csv` or `.json`). In the screen, E then C exports CSV and E then J exports JSON.
 
 The keys are the fields the parsers read today (`qid`, `title`, `severity`, `vuln_type`, `cves`, host `ip` / `dns` / `detections`, and the status-trend figures). `severity_label` is the Qualys name for levels 1 to 5: Minimal, Medium, Serious, Critical, Urgent. `configure --show --json` sets `credential_stored` to `stored` or `not stored` and never includes the secret. These keys may change after the API collection is checked against the parsers.
 
@@ -247,7 +249,7 @@ Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel 
 - Same profile, password, client and headers as `kb` and `hosts`. The password is read from the OS credential store and never shown.
 - Requests: QID uses the `kb` request (`details=All&ids=<QID>`) then the `hosts` detection request with the default statuses and limit, including the same pagination rules and caps. CVE uses `POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>` (added in Qualys Cloud Platform 10.25).
 - Requests run on a background thread, so keys keep working while a lookup is in progress. A reply to an old search is ignored.
-- E writes `qid-<QID>-hosts.csv` in the current directory with IP, HOSTNAME, OS, LAST_DETECTED, STATUS and HOST_ID. An existing file is never overwritten: `-1`, `-2` and so on are added. Fields are quoted, and values starting with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe (OWASP CSV injection guidance). The file holds host data, so treat it as sensitive.
+- E asks for a format: C writes `qid-<QID>-hosts.csv`, J writes `qid-<QID>-hosts.json`. Columns are IP, HOSTNAME, OS, LAST_DETECTED, STATUS and HOST_ID (JSON uses those names as keys, plus QID). An existing file is never overwritten: `-1`, `-2` and so on are added. CSV fields are quoted, and values starting with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe (OWASP CSV injection guidance). The file holds host data, so treat it as sensitive.
 - Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic. On a terminal at least 70 columns and 42 rows the search screen draws the picture banner. `--no-banner` hides it. `--plain` exits and names `qualys kb` and `qualys hosts`. `NO_COLOR` hides the picture as well as the colours.
 - Severity labels on screen and in JSON: 1 Minimal, 2 Medium, 3 Serious, 4 Critical, 5 Urgent. These are the Qualys names.
 

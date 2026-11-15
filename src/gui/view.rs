@@ -311,7 +311,10 @@ fn host_count(app: &App) -> String {
     }
 }
 
-fn key_bar(screen: Screen) -> &'static [(&'static str, &'static str)] {
+fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'static str)] {
+    if choosing_export {
+        return &[("C", "CSV"), ("J", "JSON"), ("ESC", "Cancel")];
+    }
     match screen {
         Screen::Search => &[("ENTER", "Search"), ("ESC", "Back"), ("Q", "Quit")],
         Screen::Pick => &[
@@ -324,7 +327,7 @@ fn key_bar(screen: Screen) -> &'static [(&'static str, &'static str)] {
         Screen::Detail => &[
             ("UP/DOWN", "Move"),
             ("ENTER", "Host detail"),
-            ("E", "Export CSV"),
+            ("E", "Export"),
             ("C", "Copy"),
             ("/", "Search"),
             ("Q", "Quit"),
@@ -332,7 +335,7 @@ fn key_bar(screen: Screen) -> &'static [(&'static str, &'static str)] {
         Screen::HostDetail => &[
             ("UP/DOWN", "Host"),
             ("ESC", "Back"),
-            ("E", "Export CSV"),
+            ("E", "Export"),
             ("C", "Copy"),
             ("/", "Search"),
             ("Q", "Quit"),
@@ -557,7 +560,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
     c.text(h - 3, &status, status_style);
     c.sides(h - 2);
     let mut x = 2;
-    for (k, label) in key_bar(app.screen) {
+    for (k, label) in key_bar(app.screen, app.choosing_export) {
         x = put(c.buf, x, h - 2, k, t.key, w - 1 - x);
         x = put(c.buf, x, h - 2, &format!(" {label}   "), t.base, w - 1 - x);
     }
@@ -659,7 +662,7 @@ pub mod tests {
         let keys = row_text(&b, 22);
         assert!(keys.contains("UP/DOWN Move"), "{keys}");
         assert!(keys.contains("ENTER Host detail"));
-        assert!(keys.contains("E Export CSV"));
+        assert!(keys.contains("E Export"));
         assert!(keys.contains("Q Quit"));
         assert!(row_text(&b, 23).starts_with("╚═"));
         // Every row has the frame on both sides.

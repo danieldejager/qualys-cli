@@ -220,6 +220,85 @@ fn banner_flags_are_in_help() {
 }
 
 #[test]
+fn json_error_is_an_object_on_stderr() {
+    let o = qualys(&["kb", "--qid", "12x", "--json"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        o.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    let v: serde_json::Value = serde_json::from_str(err.trim()).expect(&err);
+    assert!(
+        v["error"].as_str().unwrap_or("").contains("invalid QID"),
+        "{err}"
+    );
+}
+
+#[test]
+fn output_file_gets_configure_show_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let o = qualys(&["configure", "--show", "--output", path.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let text = std::fs::read_to_string(&path).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(v.get("credential_stored").is_some(), "{text}");
+    assert!(v.get("password").is_none(), "{text}");
+}
+
+#[test]
+fn uninstall_dry_run_json_is_one_object() {
+    let o = qualys(&["uninstall", "--dry-run", "--json"]);
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let v: serde_json::Value = serde_json::from_str(stdout.trim()).expect(&stdout);
+    assert_eq!(v["command"], "uninstall");
+    assert_eq!(v["dry_run"], true);
+    let outcome = v["outcome"].as_str().unwrap_or("");
+    assert!(matches!(outcome, "done" | "failed" | "cancelled"), "{v}");
+    let code = o.status.code();
+    if outcome == "failed" {
+        assert_eq!(code, Some(1), "{}", String::from_utf8_lossy(&o.stderr));
+    } else {
+        assert_eq!(code, Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    assert!(
+        o.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn export_and_gui_json_usage_errors_are_objects() {
+    let bad = qualys(&["hosts", "--qid", "900001", "--export", "xml", "--json"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty());
+    let v: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&bad.stderr).trim()).unwrap();
+    assert!(v["error"].as_str().unwrap_or("").contains("csv or json"));
+
+    let trend = qualys(&["hosts", "--status", "--export", "csv", "--json"]);
+    assert_eq!(trend.status.code(), Some(2));
+    let v: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&trend.stderr).trim()).unwrap();
+    assert!(v["error"].as_str().unwrap_or("").contains("status mode"));
+
+    let gui = qualys(&["gui", "--json"]);
+    assert_eq!(gui.status.code(), Some(2));
+    assert!(gui.stdout.is_empty());
+    let v: serde_json::Value =
+        serde_json::from_str(String::from_utf8_lossy(&gui.stderr).trim()).unwrap();
+    assert!(v["error"].as_str().unwrap_or("").contains("interactive"));
+}
+
+#[test]
 fn json_examples_are_in_help() {
     let kb = String::from_utf8_lossy(&qualys(&["kb", "help"]).stdout).into_owned();
     assert!(kb.contains("qualys kb --qid 6600963 --json\n"), "{kb}");

@@ -30,6 +30,8 @@ pub struct Args {
     pub verbose: bool,
     /// Print one JSON document instead of the text view.
     pub json: bool,
+    /// When set with json, write the document here instead of stdout.
+    pub output: Option<std::path::PathBuf>,
 }
 
 /// Qualys severity names for levels 1 to 5. Anything else is an empty string.
@@ -409,7 +411,7 @@ pub fn run(args: &Args, ctx: &mut Ctx) -> Result<(), String> {
         }
     }
     if args.json {
-        write_kb_json(ctx.out, &found, &missing, &password)?;
+        write_kb_json(ctx.out, args.output.as_deref(), &found, &missing, &password)?;
         return if missing.is_empty() {
             Ok(())
         } else {
@@ -469,6 +471,7 @@ struct KbJson<'a> {
 
 fn write_kb_json(
     out: &mut dyn Write,
+    output: Option<&std::path::Path>,
     found: &[&Vuln],
     missing: &[String],
     password: &str,
@@ -502,7 +505,7 @@ fn write_kb_json(
             .collect(),
         not_found: missing,
     };
-    crate::jsonout::write_json(out, &doc, password)
+    crate::jsonout::write_json_to(out, output, &doc, password)
 }
 
 #[cfg(test)]

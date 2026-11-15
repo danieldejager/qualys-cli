@@ -16,6 +16,7 @@ mod uninstall;
 
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -32,6 +33,13 @@ struct Cli {
     /// No picture and no colour. On gui, exit and use kb or hosts instead
     #[arg(long, global = true)]
     plain: bool,
+    /// One JSON document on stdout, or in --output. No banner or other text
+    /// on stdout. Errors on stderr are JSON objects.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Write that JSON to a file instead of stdout. Implies --json.
+    #[arg(short = 'o', long, global = true, value_name = "FILE")]
+    output: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -47,7 +55,7 @@ enum Command {
     /// List hosts with a detection for QIDs or CVEs, or a severity trend by status
     #[command(after_long_help = HOSTS_EXAMPLES)]
     Hosts(HostsCmd),
-    /// Full-screen lookup by QID or CVE: details, affected hosts, CSV export
+    /// Full-screen lookup by QID or CVE: details, affected hosts, CSV or JSON export
     #[command(after_long_help = GUI_EXAMPLES)]
     Gui(GuiCmd),
     /// Remove stored credentials, config and cache from this computer
@@ -112,7 +120,10 @@ Examples:
   qualys configure --profile eu --delete
 
   # Settings as JSON. credential_stored is \"stored\" or \"not stored\", never the secret
-  qualys configure --show --json";
+  qualys configure --show --json
+
+  # The same JSON written to a file; stdout stays empty
+  qualys configure --show --output settings.json";
 
 const KB_EXAMPLES: &str = "\
 Examples:
@@ -133,7 +144,10 @@ Examples:
   qualys kb --qid 6600963 --verbose
 
   # One JSON document on stdout. Keys follow the current parser and may change
-  qualys kb --qid 6600963 --json";
+  qualys kb --qid 6600963 --json
+
+  # Write that JSON to a file instead of stdout
+  qualys kb --qid 6600963 --output qid.json";
 
 const HOSTS_EXAMPLES: &str = "\
 Examples:
@@ -183,6 +197,13 @@ Examples:
   # Host list as one JSON document. Keys follow the current parser
   qualys hosts --qid 6600963 --json
 
+  # Write that JSON to a file. -o implies --json
+  qualys hosts --qid 6600963 -o hosts.json
+
+  # Also write the host table to a new file (csv or json)
+  qualys hosts --qid 6600963 --export csv
+  qualys hosts --cve CVE-2024-12345 --export json
+
 Exactly one of --qid, --cve or --status (with no value) is required.
 --status with a value (for example --status Fixed) filters --qid or --cve.
 --sev, --days and --trend work only in status mode.
@@ -205,9 +226,12 @@ Examples:
   # No picture and no colour: gui exits and names the text commands
   qualys gui --plain
 
+  # The screen is not JSON; this exits with a JSON error on stderr
+  qualys gui --json
+
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
-/ or S new search; E export the hosts to qid-<QID>-hosts.csv in the
-current directory (never overwrites, adds -1, -2 ...); C copies the
+/ or S new search; E then C exports CSV, E then J exports JSON
+(qid-<QID>-hosts.csv or .json, never overwrites); C copies the
 selected IP on the host table, and every IP on the host detail screen,
 through the terminal (OSC 52); Q quits.
 Needs an interactive terminal of at least 80x24.";
@@ -223,6 +247,10 @@ Examples:
   # Remove everything without a prompt (needed in scripts and pipes)
   qualys uninstall --yes
 
+  # One JSON status object on stdout, or in a file
+  qualys uninstall --dry-run --json
+  qualys uninstall --dry-run --output remove.json
+
 Removes every keystore entry (service qualys-cli, one account per profile),
 the config directory and any cache or data directory. It never deletes the
 program itself; it prints the command to do that. Exit 0 when done or
@@ -235,6 +263,9 @@ Examples:
 
   # Remove the stored credentials of every profile (no prompt)
   qualys logout
+
+  # One JSON status object
+  qualys logout --json
 
 Only keystore entries are removed; config.toml stays, so qualys configure
 can store a password again. Logout does not prompt because nothing else is
@@ -260,13 +291,16 @@ struct LogoutCmd {
     yes: bool,
 }
 
-fn run_remove(mode: uninstall::Mode, dry_run: bool, yes: bool) -> ExitCode {
+fn run_remove(
+    mode: uninstall::Mode,
+    dry_run: bool,
+    yes: bool,
+    json: bool,
+    output: Option<PathBuf>,
+) -> ExitCode {
     let config_path = match config::default_config_path() {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return fail(json, &e),
     };
     let env = |key: &str| std::env::var(key).ok();
     let store = secrets::KeyringStore;
@@ -288,11 +322,24 @@ fn run_remove(mode: uninstall::Mode, dry_run: bool, yes: bool) -> ExitCode {
         confirm: &mut confirm,
         exe: std::env::current_exe().ok(),
     };
-    match uninstall::run(mode, &uninstall::Args { dry_run, yes }, &mut ctx) {
+    match uninstall::run(
+        mode,
+        &uninstall::Args {
+            dry_run,
+            yes,
+            json,
+            output,
+        },
+        &mut ctx,
+    ) {
         Ok(uninstall::Outcome::Done) | Ok(uninstall::Outcome::Cancelled) => ExitCode::SUCCESS,
         Ok(uninstall::Outcome::Failed(_)) => ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("error: {e}");
+            if json {
+                eprint!("{}", jsonout::error_line(&e));
+            } else {
+                eprintln!("error: {e}");
+            }
             ExitCode::from(2)
         }
     }
@@ -328,10 +375,9 @@ struct HostsCmd {
     /// Status mode: add weekly tables and a sparkline per severity
     #[arg(long, requires = "status")]
     trend: bool,
-    /// Print one JSON document instead of the text view. Works for a host
-    /// list and for status mode. Keys follow the current parsers.
-    #[arg(long, conflicts_with = "raw")]
-    json: bool,
+    /// Write the host table to a new file: csv or json
+    #[arg(long, value_name = "csv|json")]
+    export: Option<String>,
     /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
     #[arg(long)]
     limit: Option<u32>,
@@ -373,11 +419,6 @@ struct KbCmd {
     /// include a short response snippet.
     #[arg(long, short = 'v')]
     verbose: bool,
-    /// Print one JSON document instead of the text view. Keys follow the
-    /// current Knowledge Base parser and may change after the API collection
-    /// is checked.
-    #[arg(long, conflicts_with = "raw")]
-    json: bool,
 }
 
 #[derive(ClapArgs)]
@@ -412,10 +453,6 @@ struct ConfigureCmd {
     /// Remove the profile and its stored password
     #[arg(long)]
     delete: bool,
-    /// With --show, print the settings as one JSON document. The password
-    /// value is never included.
-    #[arg(long, requires = "show")]
-    json: bool,
 }
 
 /// If the arguments are `<cmd> [<sub>...] help [...]`, return the path of
@@ -449,21 +486,49 @@ fn print_help_for(path: &[String]) {
     let _ = cmd.print_long_help();
 }
 
+fn fail(json: bool, msg: &str) -> ExitCode {
+    report(json, msg);
+    ExitCode::FAILURE
+}
+
+fn usage(json: bool, msg: &str) -> ExitCode {
+    report(json, msg);
+    ExitCode::from(2)
+}
+
+fn report(json: bool, msg: &str) {
+    if json {
+        eprint!("{}", jsonout::error_line(msg));
+    } else {
+        eprintln!("error: {msg}");
+    }
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
     if let Some(path) = help_request(&argv) {
         print_help_for(&path);
         return ExitCode::SUCCESS;
     }
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            use clap::error::ErrorKind::{DisplayHelp, DisplayVersion};
+            if matches!(e.kind(), DisplayHelp | DisplayVersion) {
+                e.exit();
+            }
+            let json = std::env::args().any(|a| a == "--json" || a == "--output" || a == "-o");
+            if json {
+                eprint!("{}", jsonout::error_line(&e.to_string()));
+                return ExitCode::from(e.exit_code().try_into().unwrap_or(2));
+            }
+            e.exit();
+        }
+    };
     let no_banner = cli.no_banner;
     let plain = cli.plain;
-    let json = match &cli.command {
-        Command::Kb(k) => k.json,
-        Command::Hosts(h) => h.json,
-        Command::Configure(c) => c.json,
-        _ => false,
-    };
+    let output = cli.output.clone();
+    let json = cli.json || output.is_some();
     let no_color = std::env::var("NO_COLOR")
         .ok()
         .is_some_and(|v| !v.is_empty());
@@ -476,11 +541,15 @@ fn main() -> ExitCode {
     }
     let c = match cli.command {
         Command::Configure(c) => c,
-        Command::Kb(k) => return run_kb(k),
-        Command::Hosts(h) => return run_hosts(h),
-        Command::Gui(g) => return run_gui(g, plain, no_banner || no_color),
-        Command::Uninstall(u) => return run_remove(uninstall::Mode::Uninstall, u.dry_run, u.yes),
-        Command::Logout(l) => return run_remove(uninstall::Mode::Logout, l.dry_run, l.yes),
+        Command::Kb(k) => return run_kb(k, json, output),
+        Command::Hosts(h) => return run_hosts(h, json, output),
+        Command::Gui(g) => return run_gui(g, plain, no_banner || no_color, json),
+        Command::Uninstall(u) => {
+            return run_remove(uninstall::Mode::Uninstall, u.dry_run, u.yes, json, output)
+        }
+        Command::Logout(l) => {
+            return run_remove(uninstall::Mode::Logout, l.dry_run, l.yes, json, output)
+        }
     };
     let any_value_flag = c.url.is_some() || c.username.is_some() || c.password_stdin;
     let interactive = io::stdin().is_terminal() && !any_value_flag;
@@ -495,14 +564,18 @@ fn main() -> ExitCode {
         no_test: c.no_test,
         show: c.show,
         delete: c.delete,
-        json: c.json,
+        json,
+        output: output.clone(),
     };
+    if json && !c.show {
+        return usage(
+            true,
+            "--json and --output on configure apply to --show; the setup prompts stay text",
+        );
+    }
     let config_path = match config::default_config_path() {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return fail(json, &e),
     };
     let env = |k: &str| std::env::var(k).ok();
     let store = secrets::KeyringStore;
@@ -522,21 +595,18 @@ fn main() -> ExitCode {
     };
     match configure::run(&args, &mut ctx) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::FAILURE
-        }
+        Err(e) => fail(json, &e),
     }
 }
 
-fn run_kb(k: KbCmd) -> ExitCode {
+fn run_kb(k: KbCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
     let _ = k.list; // accepted for `qualys kb --list --qid N`; same behaviour
+    if json && k.raw {
+        return usage(true, "--raw cannot be used with --json");
+    }
     let config_path = match config::default_config_path() {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return fail(json, &e),
     };
     let env = |key: &str| std::env::var(key).ok();
     let store = secrets::KeyringStore;
@@ -556,18 +626,22 @@ fn run_kb(k: KbCmd) -> ExitCode {
         qids: k.qid,
         raw: k.raw,
         verbose: k.verbose,
-        json: k.json,
+        json,
+        output,
     };
     match kb::run(&args, &mut ctx) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::FAILURE
-        }
+        Err(e) => fail(json, &e),
     }
 }
 
-fn run_gui(g: GuiCmd, plain: bool, hide_banner: bool) -> ExitCode {
+fn run_gui(g: GuiCmd, plain: bool, hide_banner: bool, json: bool) -> ExitCode {
+    if json {
+        return usage(
+            true,
+            "qualys gui is interactive; use qualys kb or qualys hosts --json",
+        );
+    }
     if plain {
         eprintln!(
             "error: --plain turns the picture and colours off; use qualys kb or qualys hosts for plain output"
@@ -579,10 +653,7 @@ fn run_gui(g: GuiCmd, plain: bool, hide_banner: bool) -> ExitCode {
         show_banner: !hide_banner,
     }) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::FAILURE
-        }
+        Err(e) => fail(false, &e),
     }
 }
 
@@ -618,26 +689,44 @@ fn hosts_mode(h: &HostsCmd) -> Result<bool, (clap::error::ErrorKind, String)> {
     }
 }
 
-fn run_hosts(h: HostsCmd) -> ExitCode {
+fn run_hosts(h: HostsCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
     let trend_mode = match hosts_mode(&h) {
         Ok(m) => m,
-        Err((kind, msg)) => {
+        Err((_, msg)) => {
+            if json {
+                eprint!("{}", jsonout::error_line(&msg));
+                return ExitCode::from(2);
+            }
             let mut cmd = Cli::command();
             cmd.build();
             let sub = cmd
                 .find_subcommand_mut("hosts")
                 .expect("hosts exists")
                 .clone();
-            sub.bin_name("qualys hosts").error(kind, msg).exit();
+            sub.bin_name("qualys hosts")
+                .error(clap::error::ErrorKind::ArgumentConflict, msg)
+                .exit();
         }
     };
+    if json && h.raw {
+        return usage(true, "--raw cannot be used with --json");
+    }
+    if h.export.is_some() && trend_mode {
+        return usage(
+            json,
+            "--export writes a host table and is not used with status mode",
+        );
+    }
+    if let Some(fmt) = h.export.as_deref() {
+        let f = fmt.to_ascii_lowercase();
+        if f != "csv" && f != "json" {
+            return usage(json, &format!("invalid --export '{fmt}': use csv or json"));
+        }
+    }
     conntest::set_verbose(h.verbose);
     let config_path = match config::default_config_path() {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => return fail(json, &e),
     };
     let env = |key: &str| std::env::var(key).ok();
     let store = secrets::KeyringStore;
@@ -661,17 +750,15 @@ fn run_hosts(h: HostsCmd) -> ExitCode {
             sev: h.sev,
             days: h.days,
             trend: h.trend,
-            json: h.json,
+            json,
+            output: output.clone(),
             limit: h.limit,
             ips: h.ips,
             ids: h.ids,
         };
         return match trend::run(&args, &mut ctx, &kb_fetch, trend::now_unix()) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("error: {e}");
-                ExitCode::FAILURE
-            }
+            Err(e) => fail(json, &e),
         };
     }
     let args = hosts::Args {
@@ -684,14 +771,13 @@ fn run_hosts(h: HostsCmd) -> ExitCode {
         ids: h.ids,
         raw: h.raw,
         verbose: h.verbose,
-        json: h.json,
+        json,
+        output,
+        export: h.export,
     };
     match hosts::run(&args, &mut ctx, &kb_fetch) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::FAILURE
-        }
+        Err(e) => fail(json, &e),
     }
 }
 
@@ -756,6 +842,8 @@ mod tests {
             KB_EXAMPLES,
             HOSTS_EXAMPLES,
             GUI_EXAMPLES,
+            UNINSTALL_EXAMPLES,
+            LOGOUT_EXAMPLES,
         ] {
             for line in ex.lines().map(str::trim) {
                 let cmd = line.rsplit("| ").next().unwrap_or(line);
