@@ -381,7 +381,13 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
     let right = match app.screen {
         Screen::Search => "SEARCH",
         Screen::Pick => "CVE LOOKUP",
-        Screen::Detail => "QID LOOKUP",
+        Screen::Detail => {
+            if app.vuln.is_none() && !app.tags.is_empty() {
+                "TAG LOOKUP"
+            } else {
+                "QID LOOKUP"
+            }
+        }
         Screen::HostDetail => "HOST DETAIL",
     };
     put(
@@ -424,7 +430,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
             c.text(prompt + 2, "Type a QID (digits only) or a CVE id", t.base);
             c.text(
                 prompt + 3,
-                "(CVE-YYYY-NNNN, any case), then press ENTER.",
+                "(CVE-YYYY-NNNN), or tag:Name / tag:all:A,B, then ENTER.",
                 t.base,
             );
             let divider = prompt + 4;
@@ -468,8 +474,13 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
             );
         }
         Screen::Detail => {
+            let tag_mode = app.vuln.is_none() && !app.tags.is_empty();
             if let Some(v) = app.vuln.clone() {
                 vuln_panel(&mut c, &v);
+            } else if tag_mode {
+                c.field(3, "TAGS", &app.tags.join(", "));
+                c.field(4, "MATCH", &app.tag_match);
+                c.text(5, "Hosts with a detection on these asset tags.", t.base);
             }
             let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
             let extra = w - MIN_W;
@@ -477,12 +488,19 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
                 .hosts
                 .iter()
                 .map(|hst| {
-                    let last = hst
-                        .detections
-                        .iter()
-                        .find(|d| d.qid == qid)
-                        .map(|d| short_time(&d.last_found))
-                        .unwrap_or_default();
+                    let last = if tag_mode {
+                        hst.detections
+                            .iter()
+                            .map(|d| short_time(&d.last_found))
+                            .max()
+                            .unwrap_or_default()
+                    } else {
+                        hst.detections
+                            .iter()
+                            .find(|d| d.qid == qid)
+                            .map(|d| short_time(&d.last_found))
+                            .unwrap_or_default()
+                    };
                     vec![
                         hst.ip.clone(),
                         name_of(hst).to_string(),
@@ -495,7 +513,15 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
                 &mut c,
                 h,
                 Table {
-                    title: format!("AFFECTED HOSTS ({})", host_count(app)),
+                    title: format!(
+                        "{} ({})",
+                        if tag_mode {
+                            "TAGGED HOSTS"
+                        } else {
+                            "AFFECTED HOSTS"
+                        },
+                        host_count(app)
+                    ),
                     headers: &["IP", "HOSTNAME", "OS", "LAST DETECTED (UTC)"],
                     fixed: vec![18, 20 + extra / 2, 15 + extra - extra / 2],
                     rows,
@@ -505,6 +531,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
         }
         Screen::HostDetail => {
             let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
+            let tag_mode = app.vuln.is_none() && !app.tags.is_empty();
             let hst: Host = app.selected_host().cloned().unwrap_or_default();
             c.field(3, "IP", &format!("{}    HOST ID: {}", hst.ip, hst.id));
             c.field(4, "HOSTNAME", name_of(&hst));
@@ -513,7 +540,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
             let rows = hst
                 .detections
                 .iter()
-                .filter(|d| d.qid == qid)
+                .filter(|d| tag_mode || d.qid == qid)
                 .map(|d| {
                     vec![
                         d.status.clone(),
@@ -534,7 +561,12 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
                 h,
                 Table {
                     title: format!(
-                        "DETECTIONS OF QID {qid} (host {} of {n}, times in UTC)",
+                        "{} (host {} of {n}, times in UTC)",
+                        if tag_mode {
+                            "DETECTIONS".to_string()
+                        } else {
+                            format!("DETECTIONS OF QID {qid}")
+                        },
                         (app.sel + 1).min(n)
                     ),
                     headers: &[

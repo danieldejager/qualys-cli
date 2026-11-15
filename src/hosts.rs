@@ -7,8 +7,10 @@
 //! is not called.
 //!
 //! POST {url}/api/2.0/fo/asset/host/vm/detection/ with action=list,
-//! qids=<list>, status=<list>, output_format=XML, truncation_limit=<n>
-//! and optional ips / ids,
+//! optional qids=<list>, status=<list>, output_format=XML,
+//! truncation_limit=<n>, optional ips / ids, and, when --tag is set,
+//! use_tags=1, tag_set_by=name, tag_include_selector=any|all,
+//! tag_set_include=<names>,
 //! through the same client, auth and headers as `qualys kb`.
 //!
 //! Parameter names were checked against Qualys API Collection v4.0
@@ -60,6 +62,10 @@ pub struct Args {
     pub output: Option<std::path::PathBuf>,
     /// `csv` or `json`: also write the host table to a new file.
     pub export: Option<String>,
+    /// Asset tag names. Alone, or with QIDs. Sent as tag_set_include.
+    pub tags: Vec<String>,
+    /// `any` or `all` when `tags` is non-empty. None means any.
+    pub tag_match: Option<String>,
 }
 
 pub fn parse_status(s: Option<&str>) -> Result<String, String> {
@@ -92,6 +98,56 @@ pub fn parse_limit(l: Option<u32>) -> Result<u32, String> {
         Some(n) if (1..=MAX_LIMIT).contains(&n) => Ok(n),
         Some(n) => Err(format!("invalid --limit {n}: use 1 to {MAX_LIMIT}")),
     }
+}
+
+/// Split repeatable, comma-separated tag names. Names are case sensitive.
+/// Empty pieces and control characters are rejected. Duplicates are dropped.
+pub fn parse_tag_names(raw: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for item in raw {
+        if item.trim().is_empty() {
+            return Err("empty --tag: give a tag name".into());
+        }
+        for part in item.split(',') {
+            let name = part.trim();
+            if name.is_empty() {
+                return Err("empty tag name in --tag: names are comma separated".into());
+            }
+            if name.chars().any(|c| c.is_control()) {
+                return Err(format!("invalid tag name '{name}'"));
+            }
+            if !out.iter().any(|e: &String| e == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    if out.len() > 100 {
+        return Err(format!(
+            "too many tags ({}): at most 100 names per call",
+            out.len()
+        ));
+    }
+    Ok(out)
+}
+
+/// `any` (default) or `all`, matching tag_include_selector.
+pub fn parse_tag_match(s: Option<&str>) -> Result<String, String> {
+    match s.unwrap_or("any").trim().to_ascii_lowercase().as_str() {
+        "any" => Ok("any".into()),
+        "all" => Ok("all".into()),
+        other => Err(format!("invalid --tag-match '{other}': use any or all")),
+    }
+}
+
+/// Host List Detection tag filter. No-op when `tags` is empty.
+pub fn apply_tags(form: &mut Vec<(&'static str, String)>, tags: &[String], match_mode: &str) {
+    if tags.is_empty() {
+        return;
+    }
+    form.push(("use_tags", "1".into()));
+    form.push(("tag_set_by", "name".into()));
+    form.push(("tag_include_selector", match_mode.into()));
+    form.push(("tag_set_include", tags.join(",")));
 }
 
 pub fn check_list(name: &str, v: &Option<String>, allowed: fn(char) -> bool) -> Result<(), String> {
@@ -264,7 +320,7 @@ pub fn render(h: &Host, qids: &[String]) -> String {
     let dets: Vec<&Detection> = h
         .detections
         .iter()
-        .filter(|d| qids.contains(&d.qid))
+        .filter(|d| qids.is_empty() || qids.contains(&d.qid))
         .collect();
     for d in dets {
         line(&mut s, "QID:", &d.qid);
@@ -278,23 +334,28 @@ pub fn render(h: &Host, qids: &[String]) -> String {
     s
 }
 
-/// Form for a Host List Detection request: action, qids, status, limit.
+/// Form for a Host List Detection request: action, optional qids, status, limit.
+/// `qids` is omitted when empty so a tag-only search lists every detection
+/// on the matching hosts.
 pub fn detection_form(qids: &[u64], status: &str, limit: u32) -> Vec<(&'static str, String)> {
-    let qid_list = qids
-        .iter()
-        .map(u64::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    vec![
-        ("action", "list".into()),
-        ("qids", qid_list),
+    let mut form = vec![("action", "list".into())];
+    if !qids.is_empty() {
+        let qid_list = qids
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        form.push(("qids", qid_list));
+    }
+    form.extend([
         ("status", status.into()),
         // The collection's Host List Detection examples set this. XML is also
         // the API default; sending it keeps a CSV account preference from
         // changing the body the parser reads.
         ("output_format", "XML".into()),
         ("truncation_limit", limit.to_string()),
-    ]
+    ]);
+    form
 }
 
 /// Receives each raw page body (page number, scrubbed body) in --raw mode.
@@ -494,9 +555,22 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
     } else {
         Some(parse_cves(&args.cves)?)
     };
-    let mut qids = match cves {
+    let mut qids = match &cves {
+        None if args.qids.is_empty() => Vec::new(),
         None => kb::parse_qids(&args.qids)?,
         Some(_) => Vec::new(),
+    };
+    let tags = parse_tag_names(&args.tags)?;
+    if tags.is_empty() && args.tag_match.is_some() {
+        return Err("--tag-match needs at least one --tag".into());
+    }
+    if qids.is_empty() && cves.is_none() && tags.is_empty() {
+        return Err("no QID, CVE or tag given".into());
+    }
+    let tag_match = if tags.is_empty() {
+        None
+    } else {
+        Some(parse_tag_match(args.tag_match.as_deref())?)
     };
     let status = parse_status(args.status.as_deref())?;
     let limit = parse_limit(args.limit)?;
@@ -529,6 +603,9 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
     if let Some(ids) = &args.ids {
         base_form.push(("ids", ids.replace(' ', "")));
     }
+    if let Some(mode) = &tag_match {
+        apply_tags(&mut base_form, &tags, mode);
+    }
     let w = |e: std::io::Error| format!("output error: {e}");
     let out = &mut *ctx.out;
     let mut raw_sink = |page: usize, body: &str| -> Result<(), String> {
@@ -546,7 +623,7 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
         stopped,
         empty,
     } = collect(ctx.fetch, &settings, &username, &password, &base_form, sink)?;
-    let exported = export_table(args.export.as_deref(), &qid_strs, &hosts)?;
+    let exported = export_table(args.export.as_deref(), &qid_strs, &tags, &hosts)?;
     if let Some(path) = &exported {
         if !args.json {
             eprintln!("Exported hosts to {}", path.display());
@@ -559,7 +636,7 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
                 ctx.out,
                 args.output.as_deref(),
                 &qid_strs,
-                &base_form[2].1,
+                &status,
                 &[],
                 HostsJsonExtra {
                     truncated: None,
@@ -568,6 +645,8 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
                             .into(),
                     ),
                     export_path,
+                    tags: tags.clone(),
+                    tag_match: tag_match.clone(),
                 },
                 &password,
             );
@@ -597,23 +676,35 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
             ctx.out,
             args.output.as_deref(),
             &qid_strs,
-            &base_form[2].1,
+            &status,
             &hosts,
             HostsJsonExtra {
                 truncated,
                 note: None,
                 export_path,
+                tags: tags.clone(),
+                tag_match: tag_match.clone(),
             },
             &password,
         );
     }
     if hosts.is_empty() {
-        writeln!(
-            ctx.out,
-            "No hosts found for QID {} with status {}.",
-            qid_strs.join(","),
-            base_form[2].1
-        )
+        if qid_strs.is_empty() {
+            writeln!(
+                ctx.out,
+                "No hosts found for tag {} ({}) with status {}.",
+                tags.join(","),
+                tag_match.as_deref().unwrap_or("any"),
+                status
+            )
+        } else {
+            writeln!(
+                ctx.out,
+                "No hosts found for QID {} with status {}.",
+                qid_strs.join(","),
+                status
+            )
+        }
         .map_err(w)?;
         return Ok(());
     }
@@ -665,6 +756,10 @@ struct HostJson<'a> {
     detections: Vec<DetJson<'a>>,
 }
 
+fn slice_is_empty<T>(s: &&[T]) -> bool {
+    s.is_empty()
+}
+
 #[derive(Serialize)]
 struct HostsJson<'a> {
     qids: &'a [String],
@@ -673,13 +768,54 @@ struct HostsJson<'a> {
     note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     export_path: Option<String>,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    tags: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag_match: Option<&'a str>,
     hosts: Vec<HostJson<'a>>,
 }
 
 /// `csv` or `json`. Writes a new file and returns its path.
+pub fn export_stem(qids: &[String], tags: &[String]) -> String {
+    if !qids.is_empty() {
+        if qids.len() == 1 {
+            format!("qid-{}-hosts", qids[0])
+        } else {
+            format!("qids-{}-hosts", qids.join("-"))
+        }
+    } else if tags.len() == 1 {
+        format!("tag-{}-hosts", file_token(&tags[0]))
+    } else {
+        let names = tags
+            .iter()
+            .map(|t| file_token(t))
+            .collect::<Vec<_>>()
+            .join("-");
+        format!("tags-{names}-hosts")
+    }
+}
+
+fn file_token(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "tag".into()
+    } else {
+        out
+    }
+}
+
 fn export_table(
     format: Option<&str>,
     qids: &[String],
+    tags: &[String],
     hosts: &[Host],
 ) -> Result<Option<std::path::PathBuf>, String> {
     let Some(format) = format else {
@@ -690,11 +826,7 @@ fn export_table(
         return Err(format!("invalid --export '{format}': use csv or json"));
     }
     let dir = std::env::current_dir().map_err(|e| format!("output error: {e}"))?;
-    let stem = if qids.len() == 1 {
-        format!("qid-{}-hosts", qids[0])
-    } else {
-        format!("qids-{}-hosts", qids.join("-"))
-    };
+    let stem = export_stem(qids, tags);
     let data = if format == "csv" {
         export_csv(qids, hosts)
     } else {
@@ -815,6 +947,22 @@ fn write_fresh(
     ))
 }
 
+/// Write the host table as `csv` or `json` under `stem.ext`, never overwriting.
+pub fn export_named(
+    dir: &std::path::Path,
+    stem: &str,
+    qids: &[String],
+    hosts: &[Host],
+    ext: &str,
+) -> Result<std::path::PathBuf, String> {
+    let data = if ext == "json" {
+        export_json_text(qids, hosts)
+    } else {
+        export_csv(qids, hosts)
+    };
+    write_fresh(dir, stem, ext, data.as_bytes())
+}
+
 /// JSON file of the same columns as the GUI CSV export.
 pub fn export_gui_json(
     dir: &std::path::Path,
@@ -829,6 +977,8 @@ struct HostsJsonExtra {
     truncated: Option<String>,
     note: Option<String>,
     export_path: Option<String>,
+    tags: Vec<String>,
+    tag_match: Option<String>,
 }
 
 fn write_hosts_json(
@@ -846,6 +996,8 @@ fn write_hosts_json(
         truncated: extra.truncated,
         note: extra.note,
         export_path: extra.export_path,
+        tags: &extra.tags,
+        tag_match: extra.tag_match.as_deref(),
         hosts: hosts
             .iter()
             .map(|h| HostJson {
@@ -1097,6 +1249,48 @@ mod tests {
             &req,
             "action=list&qids=900001%2C900002&status=Fixed&output_format=XML&truncation_limit=5&ips=192.0.2.1-192.0.2.9&ids=1%2C2",
         );
+    }
+
+    #[test]
+    fn tags_are_sent_with_a_qid() {
+        let a = Args {
+            tags: vec!["Web,DB".into(), "Linux".into()],
+            tag_match: Some("ALL".into()),
+            ..args("900001")
+        };
+        let (out, req) = one(&a, 200, EMPTY);
+        out.result.unwrap();
+        assert_request(
+            &req,
+            "action=list&qids=900001&status=New%2CActive%2CRe-Opened&output_format=XML&truncation_limit=1000&use_tags=1&tag_set_by=name&tag_include_selector=all&tag_set_include=Web%2CDB%2CLinux",
+        );
+    }
+
+    #[test]
+    fn tag_only_omits_qids_and_defaults_to_any() {
+        let a = Args {
+            tags: vec![" Web ".into(), "Web".into()],
+            ..Default::default()
+        };
+        let (out, req) = one(&a, 200, EMPTY);
+        out.result.unwrap();
+        assert_request(
+            &req,
+            "action=list&status=New%2CActive%2CRe-Opened&output_format=XML&truncation_limit=1000&use_tags=1&tag_set_by=name&tag_include_selector=any&tag_set_include=Web",
+        );
+    }
+
+    #[test]
+    fn bad_tag_match_is_rejected_before_a_request() {
+        let a = Args {
+            tags: vec!["Web".into()],
+            tag_match: Some("none".into()),
+            ..Default::default()
+        };
+        let (out, reqs) = against_mock(&a, vec![]);
+        let e = out.result.unwrap_err();
+        assert!(reqs.is_empty(), "{reqs:?}");
+        assert!(e.contains("any or all"), "{e}");
     }
 
     #[test]

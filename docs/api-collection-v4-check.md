@@ -40,6 +40,11 @@ No request was sent to Qualys.
 | `severities` | Documented: one or more levels, comma-separated, a dash for a range. | Match for `hosts --status`. The CLI sends a comma list of 1 to 5, not a dash range. |
 | `show_reopened_info` | Description: when omitted, reopened info is not included. `show_reopened_info=1` adds the first and last reopened date and times reopened. The sample value in the form is `0` and the field is disabled. | Kept `1` on `hosts --status`. That is the value the description says to send when the dates are needed. |
 | `show_results` | Description: results are included unless `show_results=0`. | Kept `0` on `hosts --status` only. The list view does not read results, but the collection's enabled examples leave the parameter off, so the list request does too. |
+| `use_tags` | On the Host List Detection examples under "Export New, Active, Re-Open Vulnerability Data using HLD" (and the Fixed and pagination copies). Description: `0` selects hosts by IP or asset group (the default); `1` selects hosts by asset tags. The sample value is `1` and the field is disabled in the form. | **Match.** `qualys hosts --tag` sends `use_tags=1`. Requests without `--tag` omit it. |
+| `tag_set_by` | Same Host List Detection examples. Description: `id` (the default) or `name`. The sample value is `name`. | **Match.** The CLI sends `tag_set_by=name` because `--tag` takes names. |
+| `tag_include_selector` | Same examples. Description: `any` (the default) includes hosts that match at least one selected tag; `all` includes hosts that match every selected tag. The sample value is `any`. | **Match.** `--tag-match any` (the default) and `--tag-match all` send that value. |
+| `tag_set_include` | Same examples. Description: tag names or IDs, comma separated, of the tags a host must match. | **Match.** The CLI joins the `--tag` names with commas. |
+| `tag_exclude_selector`, `tag_set_exclude`, `show_tags` | Present on the same examples. The CLI does not send them. | Unchanged. Not used. |
 
 ## XML fields
 
@@ -58,4 +63,4 @@ The collection lists some detection field names as optional form keys, with desc
 
 ## What changed in the code
 
-Host List Detection requests from `qualys hosts` now include `output_format=XML`, the same way `qualys hosts --status` already did. Comments in `src/kb.rs` and `src/hosts.rs` point here. The fixtures are still synthetic.
+Host List Detection requests from `qualys hosts` now include `output_format=XML`, the same way `qualys hosts --status` already did. `qualys hosts --tag` sends `use_tags=1`, `tag_set_by=name`, `tag_include_selector` (`any` or `all`) and `tag_set_include`. Comments in `src/kb.rs` and `src/hosts.rs` point here. The fixtures are still synthetic.

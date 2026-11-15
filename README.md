@@ -186,9 +186,16 @@ qualys hosts --qid 6600963 --raw                # raw XML of every page, labelle
 qualys hosts --cve CVE-2024-12345               # CVE resolved to QIDs first
 qualys hosts --cve CVE-2024-12345,CVE-2023-4567 --status Fixed
 qualys hosts --qid 6600963 --verbose            # request URL and size on stderr
+qualys hosts --tag Web                          # detections on hosts with that tag
+qualys hosts --tag Web,Database --tag Linux     # any of these tags (the default)
+qualys hosts --tag Web,Database --tag-match all # every listed tag
+qualys hosts --qid 6600963 --tag Web            # that QID, only on tagged hosts
+qualys hosts --status --tag Web                 # status trend for tagged hosts
+qualys hosts --tag Web --json                   # one JSON document
+qualys hosts --tag Web --export csv             # also write the host table
 ```
 
-Exactly one of `--qid` or `--cve` is required (using both, or neither, is a usage error, exit 2).
+One of `--qid`, `--cve`, `--tag` or `--status` (with no value) is required. `--qid` and `--cve` cannot be used together. `--tag` can stand alone or be combined with `--qid`, `--cve` or `--status`.
 
 `--cve`: each id must be `CVE-YYYY-NNNN` with 4 or more digits in the last part (any case, normalised to upper case); anything else is rejected before any network call. Each CVE is resolved with the same Knowledge Base CVE lookup as `qualys gui` (`POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>`), and a line such as `CVE-2024-12345 -> QIDs 123, 456` goes to stderr. The QIDs of all CVEs are deduplicated and then listed exactly as with `--qid` (same statuses, limit, pagination and output). If any CVE matches no QID the command exits 1 and Host List Detection is not called. The resolved QIDs must fit the same cap as `--qid` (100 per call); more is an error rather than silent batching.
 
@@ -197,8 +204,10 @@ Same profile, password, client and headers as `qualys kb`. Request:
 ```
 POST {url}/api/2.0/fo/asset/host/vm/detection/
 
-action=list&qids=<QIDs>&status=<statuses>&output_format=XML&truncation_limit=<limit>[&ips=...][&ids=...][&id_min=...]
+action=list&qids=<QIDs>&status=<statuses>&output_format=XML&truncation_limit=<limit>[&ips=...][&ids=...][&id_min=...][&use_tags=1&tag_set_by=name&tag_include_selector=any|all&tag_set_include=<tags>]
 ```
+
+`--tag` is repeatable and comma-separated. Names are case sensitive. `--tag-match any` (the default) sends `tag_include_selector=any` (a host with any listed tag). `--tag-match all` sends `all` (a host with every listed tag). The request also sends `use_tags=1`, `tag_set_by=name` and `tag_set_include` with the names. A search that is only tags omits `qids`, so the list is every detection on those hosts (still filtered by `--status`, default New, Active, Re-Opened). Those four parameters are on the Host List Detection examples in Qualys API Collection v4.0.
 
 - QIDs: same validation and cap as `kb` (numbers above 0, duplicates removed, at most 100 per call).
 - `--status`: any of New, Active, Re-Opened, Fixed (case insensitive). Default New,Active,Re-Opened.
@@ -223,14 +232,15 @@ qualys hosts --status --verbose
 
 | Flag | Meaning |
 | --- | --- |
-| `--status` | Start status trend mode when given no value. With a value it stays the `--qid` / `--cve` status filter |
+| `--status` | Start status trend mode when given no value. With a value it stays the `--qid` / `--cve` / `--tag` status filter |
+| `--tag` | Limit the trend to hosts with these asset tags (`--tag-match any` or `all`) |
 | `--sev` | Severities 1 to 5, comma separated (default 4,5) |
 | `--days` | Window length in days ending now, 1 to 3650 (default 90) |
 | `--trend` | Weekly tables and a sparkline per severity |
 | `--json` | The same figures as JSON. `--raw` is not available in this mode |
 | `--verbose`, `-v` | Request URL, form parameters and response size on stderr. A short body snippet is added to errors only with this flag |
 
-`--status` with no value cannot be combined with `--qid` or `--cve`. `--status Fixed` needs `--qid` or `--cve`. `--sev`, `--days`, `--trend` and `--json` need status mode. Those mistakes exit 2.
+`--status` with no value cannot be combined with `--qid` or `--cve`. It can take `--tag`. `--status Fixed` needs `--qid`, `--cve` or `--tag`. `--sev`, `--days`, `--trend` and `--json` need status mode. Those mistakes exit 2.
 
 One Host List Detection query uses `severities`, `status=New,Active,Re-Opened,Fixed`, `show_reopened_info=1`, `show_results=0` and `output_format=XML`, with the same paging caps as `qualys hosts`. Per detection it reads `FIRST_FOUND_DATETIME`, `LAST_FOUND_DATETIME`, `LAST_FIXED_DATETIME`, `LAST_REOPENED_DATETIME`, `STATUS`, `QID` and `SEVERITY`. A detection without `SEVERITY` is filled from the Knowledge Base, once per QID. Weekly values are a reconstruction from those datetimes, not a stored history. The computation is covered by tests on `src/testdata/hosts_trend_synthetic.xml` (invented values only).
 
@@ -242,7 +252,7 @@ qualys gui --profile eu
 NO_COLOR=1 qualys gui          # same layout, no colours
 ```
 
-Type a QID or a CVE id (CVE-YYYY-NNNN) and press Enter. A QID shows its title, severity, CVEs and an AFFECTED HOSTS table (IP, hostname, OS, last detected in UTC). A CVE lists the QIDs that reference it; pick one with Enter (a single match opens straight away).
+Type a QID, a CVE id (CVE-YYYY-NNNN), or an asset tag and press Enter. A tag search is `tag:Web`, `tag:Web,Database` (any of those tags) or `tag:all:Web,Database` (every tag). A QID shows its title, severity, CVEs and an AFFECTED HOSTS table (IP, hostname, OS, last detected in UTC). A CVE lists the QIDs that reference it; pick one with Enter (a single match opens straight away). A tag search lists the hosts and their detections, and E then C or J exports that table.
 
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel a lookup); `/` or S new search; E export; C copies the selected IP on the host table and every IP on the host detail screen (OSC 52, through the terminal); Q quits from any screen (Ctrl+C too).
 

@@ -41,6 +41,9 @@ pub struct Args {
     pub limit: Option<u32>,
     pub ips: Option<String>,
     pub ids: Option<String>,
+    /// Asset tags, same Host List Detection parameters as `qualys hosts --tag`.
+    pub tags: Vec<String>,
+    pub tag_match: Option<String>,
 }
 
 // ---------------------------------------------------------------- input
@@ -762,6 +765,14 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher, now: i64) -> Resu
     if let Some(ids) = &args.ids {
         form.push(("ids", ids.clone()));
     }
+    let tags = hosts::parse_tag_names(&args.tags)?;
+    if tags.is_empty() && args.tag_match.is_some() {
+        return Err("--tag-match needs at least one --tag".into());
+    }
+    if !tags.is_empty() {
+        let mode = hosts::parse_tag_match(args.tag_match.as_deref())?;
+        hosts::apply_tags(&mut form, &tags, &mode);
+    }
     let got = hosts::collect(ctx.fetch, &settings, &username, &password, &form, None)?;
     if got.empty {
         if args.json {
@@ -1207,6 +1218,24 @@ mod tests {
                 .push("Note: 1 detection(s) skipped: missing or invalid STATUS, FIRST_FOUND_DATETIME or severity.".into());
             render_text(&r, true)
         });
+    }
+
+    #[test]
+    fn tags_are_added_to_the_status_request() {
+        let a = Args {
+            tags: vec!["Web,DB".into()],
+            tag_match: Some("all".into()),
+            ..Default::default()
+        };
+        let (res, _, reqs) = run_mock(&a, vec![(200, String::new())]);
+        res.unwrap();
+        assert!(
+            reqs[0].ends_with(
+                "\r\n\r\naction=list&severities=4%2C5&status=New%2CActive%2CRe-Opened%2CFixed&show_reopened_info=1&show_results=0&output_format=XML&truncation_limit=1000&use_tags=1&tag_set_by=name&tag_include_selector=all&tag_set_include=Web%2CDB"
+            ),
+            "{}",
+            reqs[0]
+        );
     }
 
     #[test]

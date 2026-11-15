@@ -210,14 +210,37 @@ Examples:
   qualys hosts --qid 6600963 --export csv
   qualys hosts --cve CVE-2024-12345 --export json
 
-Exactly one of --qid, --cve or --status (with no value) is required.
---status with a value (for example --status Fixed) filters --qid or --cve.
+  # Hosts that have the asset tag Web (any detection, default statuses)
+  qualys hosts --tag Web
+
+  # Several tags: repeated or comma separated. any is the default
+  qualys hosts --tag Web,Database --tag Linux
+  qualys hosts --tag Web --tag Database --tag-match any
+
+  # Only hosts that have every listed tag
+  qualys hosts --tag Web,Database --tag-match all
+
+  # Tags narrow a QID, a CVE or a status trend
+  qualys hosts --qid 6600963 --tag Web
+  qualys hosts --cve CVE-2024-12345 --tag Web,Database --tag-match all
+  qualys hosts --status Fixed --tag Web
+  qualys hosts --status --tag Web --json
+
+  # Tag list as JSON, in a file, or exported
+  qualys hosts --tag Web --json
+  qualys hosts --tag Web -o hosts.json
+  qualys hosts --tag Web --export json
+
+One of --qid, --cve, --tag or --status (with no value) is required.
+--tag may be used alone or with --qid, --cve or --status.
+--tag-match any (the default) or all selects hosts with any tag or every tag.
+--status with a value (for example --status Fixed) filters --qid, --cve or --tag.
 --sev, --days and --trend work only in status mode.
 --json is the machine-readable form of a host list and of status mode.";
 
 const GUI_EXAMPLES: &str = "\
 Examples:
-  # Open the screen, type a QID or a CVE id and press Enter
+  # Open the screen. Type a QID, a CVE id, tag:Web, or tag:all:Web,Database
   qualys gui
 
   # Use another profile
@@ -396,6 +419,13 @@ struct HostsCmd {
     /// Restrict to these host IDs (comma list or ranges)
     #[arg(long)]
     ids: Option<String>,
+    /// Asset tag name (repeatable, comma separated). Alone, lists detections
+    /// on hosts with those tags. Also combines with --qid, --cve and --status.
+    #[arg(long, value_name = "NAME[,NAME...]")]
+    tag: Vec<String>,
+    /// How several --tag names match a host: any (default) or all
+    #[arg(long, value_name = "any|all")]
+    tag_match: Option<String>,
     /// Profile name (default: QUALYS_PROFILE or "default")
     #[arg(long)]
     profile: Option<String>,
@@ -691,30 +721,37 @@ fn run_gui(g: GuiCmd, plain: bool, hide_banner: bool, json: bool) -> ExitCode {
 /// error (exit 2). Ok(true) is status trend mode, Ok(false) is list mode.
 fn hosts_mode(h: &HostsCmd) -> Result<bool, (clap::error::ErrorKind, String)> {
     use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
-    let target = !h.qid.is_empty() || !h.cve.is_empty();
-    let trend_only = h.sev.is_some() || h.days.is_some() || h.trend;
-    match (&h.status, target) {
-        (Some(None), true) => Err((
+    if h.tag_match.is_some() && h.tag.is_empty() {
+        return Err((
             ArgumentConflict,
-            "--status with no value starts status trend mode and cannot be used with --qid or --cve; to filter --qid or --cve by status give a list, for example --status Fixed".into(),
+            "--tag-match needs at least one --tag".into(),
+        ));
+    }
+    let vuln = !h.qid.is_empty() || !h.cve.is_empty();
+    let tagged = !h.tag.is_empty();
+    let trend_only = h.sev.is_some() || h.days.is_some() || h.trend;
+    match (&h.status, vuln, tagged) {
+        (Some(None), true, _) => Err((
+            ArgumentConflict,
+            "--status with no value starts status trend mode and cannot be used with --qid or --cve; to filter --qid or --cve by status give a list, for example --status Fixed. --tag may be added to status trend mode on its own".into(),
         )),
-        (Some(Some(_)), false) => Err((
+        (Some(Some(_)), false, false) => Err((
             MissingRequiredArgument,
-            "--status with a value filters --qid or --cve, so one of them is required; for the severity trend use --status with no value, for example: qualys hosts --status --sev 4,5 --trend".into(),
+            "--status with a value filters --qid, --cve or --tag, so one of them is required; for the severity trend use --status with no value, for example: qualys hosts --status --sev 4,5 --trend".into(),
         )),
-        (None, false) => Err((
+        (None, false, false) => Err((
             MissingRequiredArgument,
-            "the following required arguments were not provided: one of --qid <QID[,QID...]>, --cve <CVE[,CVE...]> or --status".into(),
+            "the following required arguments were not provided: one of --qid <QID[,QID...]>, --cve <CVE[,CVE...]>, --tag <NAME[,NAME...]> or --status".into(),
         )),
-        (Some(Some(_)), true) if trend_only => Err((
+        (Some(Some(_)), _, _) if trend_only => Err((
             ArgumentConflict,
             "--sev, --days and --trend work only in status mode (--status with no value) and cannot be used with --qid or --cve".into(),
         )),
-        (Some(None), false) if h.raw => Err((
+        (Some(None), false, _) if h.raw => Err((
             ArgumentConflict,
             "--raw cannot be used with status mode; use --json for machine output".into(),
         )),
-        (Some(None), false) => Ok(true),
+        (Some(None), false, _) => Ok(true),
         _ => Ok(false),
     }
 }
@@ -740,6 +777,14 @@ fn run_hosts(h: HostsCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
     };
     if json && h.raw {
         return usage(true, "--raw cannot be used with --json");
+    }
+    if !h.tag.is_empty() {
+        if let Err(e) = hosts::parse_tag_names(&h.tag) {
+            return usage(json, &e);
+        }
+        if let Err(e) = hosts::parse_tag_match(h.tag_match.as_deref()) {
+            return usage(json, &e);
+        }
     }
     if h.export.is_some() && trend_mode {
         return usage(
@@ -785,6 +830,8 @@ fn run_hosts(h: HostsCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
             limit: h.limit,
             ips: h.ips,
             ids: h.ids,
+            tags: h.tag.clone(),
+            tag_match: h.tag_match.clone(),
         };
         return match trend::run(&args, &mut ctx, &kb_fetch, trend::now_unix()) {
             Ok(()) => ExitCode::SUCCESS,
@@ -804,6 +851,8 @@ fn run_hosts(h: HostsCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
         json,
         output,
         export: h.export,
+        tags: h.tag,
+        tag_match: h.tag_match,
     };
     match hosts::run(&args, &mut ctx, &kb_fetch) {
         Ok(()) => ExitCode::SUCCESS,
