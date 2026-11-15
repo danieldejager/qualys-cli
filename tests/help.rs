@@ -38,6 +38,19 @@ const SUBCOMMANDS: &[&str] = &[
 ];
 
 #[test]
+fn version_matches_the_crate() {
+    let o = qualys(&["--version"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8_lossy(&o.stdout);
+    let version = env!("CARGO_PKG_VERSION");
+    assert!(
+        out.contains(version),
+        "stdout {out:?} does not contain {version}"
+    );
+    assert_eq!(version, "1.0.0");
+}
+
+#[test]
 fn top_level_help_forms() {
     assert_full_help(&["--help"]);
     assert_full_help(&["help"]);

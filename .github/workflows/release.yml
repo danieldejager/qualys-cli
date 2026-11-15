@@ -9,8 +9,27 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    name: tag-matches-crate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require the tag to match Cargo.toml
+        run: |
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag="${GITHUB_REF_NAME#v}"
+          echo "Cargo.toml version is ${cargo_version}"
+          echo "tag version is ${tag}"
+          if [ -z "$cargo_version" ] || [ "$tag" != "$cargo_version" ]; then
+            echo "error: tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${cargo_version}"
+            exit 1
+          fi
+
   linux:
     name: linux-x86_64
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -38,6 +57,7 @@ jobs:
 
   windows:
     name: windows-x86_64
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -64,6 +84,7 @@ jobs:
 
   macos:
     name: macos-universal
+    needs: version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -96,7 +117,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: draft-prerelease
+    name: publish-release
     needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     permissions:
@@ -110,32 +131,32 @@ jobs:
         run: |
           cd dist
           sha256sum qualys-*.tar.gz qualys-*.zip | tee SHA256SUMS
-      - name: Open a draft prerelease
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
           cat > notes.md << EOF
-          Release candidate ${tag}.
+          ${tag}.
 
-          This is a draft prerelease. It is not the latest release.
+          Lookup QIDs and CVEs, list hosts, and follow severity trends. Search hosts by asset tag with --tag and --tag-match any or all. JSON output and -o write a file. The full-screen lookup is qualys gui. qualys docs api and qualys swagger show open the offline Swagger page. qualys docs cli opens the command reference (docs/cli/qualys.md). The page source is docs/api/index.html.
 
-          - qualys-${tag}-linux-x86_64.tar.gz contains the Linux x86_64 binary qualys, LICENSE, and README.md. The binary links libdbus for Secret Service.
-          - qualys-${tag}-windows-x86_64.zip contains the Windows x86_64 (MSVC) binary qualys.exe, LICENSE, and README.md.
-          - qualys-${tag}-macos-universal.tar.gz contains one macOS qualys binary with arm64 and x86_64 slices, LICENSE, and README.md.
+          Install:
+          - Linux x86_64: unpack qualys-${tag}-linux-x86_64.tar.gz. The qualys binary links libdbus for Secret Service.
+          - macOS (Apple Silicon and Intel): unpack qualys-${tag}-macos-universal.tar.gz. The binary is one universal file with arm64 and x86_64 slices. It is unsigned. After unpacking, run: xattr -d com.apple.quarantine ./qualys
+          - Windows x86_64 (AMD and Intel 64-bit): unpack qualys-${tag}-windows-x86_64.zip. If SmartScreen appears, choose More info, then Run anyway.
           - SHA256SUMS lists the SHA-256 of those three archives.
           EOF
           gh release create "$tag" \
             --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --prerelease \
+            --latest \
             --title "$tag" \
             --notes-file notes.md \
             dist/qualys-*.tar.gz \
             dist/qualys-*.zip \
             dist/SHA256SUMS
-          draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq .isDraft)
-          pre=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq .isPrerelease)
+          draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          pre=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
           echo "draft=$draft prerelease=$pre"
-          test "$draft" = "true"
-          test "$pre" = "true"
+          test "$draft" = "false"
+          test "$pre" = "false"
