@@ -1,7 +1,8 @@
 //! The Qualys-style picture built from `docs/design/banner-70.ans` and
 //! `banner-100.ans`. Each cell is a half block (▀) with a 24-bit foreground
 //! and background. Printed only on a terminal, and never with `--json`,
-//! `--plain`, `--no-banner` or `NO_COLOR`.
+//! `--plain`, `--no-banner` or `NO_COLOR`. After it has been shown once,
+//! it stays hidden until `--banner`.
 
 pub const ART_70: &str = include_str!("../docs/design/banner-70.ans");
 pub const ART_100: &str = include_str!("../docs/design/banner-100.ans");
@@ -13,9 +14,38 @@ pub struct Pix {
     pub bg: (u8, u8, u8),
 }
 
-/// True when a picture may be written to stdout.
+/// Empty file in the config directory. Present means the picture was shown.
+pub const FIRST_RUN_FLAG: &str = "first_run_done";
+
+/// True when a picture may be written. `--json`, `--plain`, `--no-banner`,
+/// `NO_COLOR` and a non-terminal all refuse, including when `--banner` is set.
 pub fn allow(no_banner: bool, plain: bool, json: bool, tty: bool, no_color: bool) -> bool {
     tty && !no_banner && !plain && !json && !no_color
+}
+
+/// Show on the first run, or whenever `--banner` forces it. `allowed` is
+/// the result of [`allow`]. A refused picture is never shown, and the
+/// caller must not write the flag in that case.
+pub fn show(allowed: bool, force: bool, already_done: bool) -> bool {
+    allowed && (force || !already_done)
+}
+
+/// `config.toml`'s sibling `first_run_done`.
+pub fn flag_path(config_file: &std::path::Path) -> std::path::PathBuf {
+    match config_file.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(FIRST_RUN_FLAG),
+        _ => std::path::PathBuf::from(FIRST_RUN_FLAG),
+    }
+}
+
+/// Record that the picture was printed. Creates the config directory.
+pub fn mark_done(path: &std::path::Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir)?;
+        }
+    }
+    std::fs::write(path, b"")
 }
 
 /// 100 columns when the terminal is wide enough, otherwise 70.
@@ -106,5 +136,27 @@ mod tests {
         assert_eq!(art_for_width(80).len(), ART_70.len());
         assert_eq!(art_for_width(99).len(), ART_70.len());
         assert_eq!(art_for_width(100).len(), ART_100.len());
+    }
+
+    #[test]
+    fn show_only_on_the_first_run_unless_forced() {
+        assert!(show(true, false, false));
+        assert!(!show(true, false, true));
+        assert!(show(true, true, true));
+        // --json, --no-banner, --plain, NO_COLOR and a non-terminal refuse
+        // even when --banner is set, so the flag is not written.
+        assert!(!show(false, true, false));
+    }
+
+    #[test]
+    fn mark_done_writes_the_flag_beside_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("config.toml");
+        let flag = flag_path(&cfg);
+        assert_eq!(flag.file_name().unwrap(), FIRST_RUN_FLAG);
+        assert!(!flag.exists());
+        mark_done(&flag).unwrap();
+        assert_eq!(std::fs::read(&flag).unwrap(), b"");
+        assert!(!show(true, false, flag.is_file()));
     }
 }

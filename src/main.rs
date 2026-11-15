@@ -27,6 +27,9 @@ use std::process::ExitCode;
     after_long_help = TOP_EXAMPLES
 )]
 struct Cli {
+    /// Print the picture banner even after the first run
+    #[arg(long, global = true)]
+    banner: bool,
     /// Do not print the picture banner
     #[arg(long, global = true)]
     no_banner: bool,
@@ -89,6 +92,9 @@ Examples:
 
   # Full-screen lookup by QID or CVE
   qualys gui
+
+  # The picture is shown on the first run only. Force it again with --banner
+  qualys --banner kb --qid 6600963
 
   # Text output with no picture
   qualys --no-banner kb --qid 6600963
@@ -222,6 +228,9 @@ Examples:
 
   # Full-screen lookup without the picture
   qualys gui --no-banner
+
+  # Show the picture again after the first run
+  qualys gui --banner
 
   # No picture and no colour: gui exits and names the text commands
   qualys gui --plain
@@ -526,24 +535,45 @@ fn main() -> ExitCode {
         }
     };
     let no_banner = cli.no_banner;
+    let force_banner = cli.banner;
     let plain = cli.plain;
     let output = cli.output.clone();
     let json = cli.json || output.is_some();
     let no_color = std::env::var("NO_COLOR")
         .ok()
         .is_some_and(|v| !v.is_empty());
-    if !matches!(cli.command, Command::Gui(_))
-        && banner::allow(no_banner, plain, json, io::stdout().is_terminal(), no_color)
-    {
+    let flag = config::default_config_path()
+        .ok()
+        .map(|p| banner::flag_path(&p));
+    let already_done = flag.as_ref().is_some_and(|p| p.is_file());
+    let show_cli = banner::show(
+        banner::allow(no_banner, plain, json, io::stdout().is_terminal(), no_color),
+        force_banner,
+        already_done,
+    );
+    if !matches!(cli.command, Command::Gui(_)) && show_cli {
         let cols = crossterm::terminal::size().map(|(w, _)| w).unwrap_or(80);
         print!("{}", banner::art_for_width(cols));
         let _ = io::Write::flush(&mut io::stdout());
+        if let Some(path) = &flag {
+            let _ = banner::mark_done(path);
+        }
     }
     let c = match cli.command {
         Command::Configure(c) => c,
         Command::Kb(k) => return run_kb(k, json, output),
         Command::Hosts(h) => return run_hosts(h, json, output),
-        Command::Gui(g) => return run_gui(g, plain, no_banner || no_color, json),
+        Command::Gui(g) => {
+            // The picture is drawn inside the screen. gui checks the TTY.
+            // --json, --plain, --no-banner and NO_COLOR still hide it, and
+            // those runs do not count as the first run.
+            let show_gui = banner::show(
+                banner::allow(no_banner, plain, json, true, no_color),
+                force_banner,
+                already_done,
+            );
+            return run_gui(g, plain, !show_gui, json);
+        }
         Command::Uninstall(u) => {
             return run_remove(uninstall::Mode::Uninstall, u.dry_run, u.yes, json, output)
         }

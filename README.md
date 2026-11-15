@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Early build. `qualys configure`, `qualys kb`, `qualys hosts` (QID, CVE and `--status`) and `qualys gui` are implemented. A picture banner from `docs/design/` is printed on a terminal unless `--no-banner`, `--plain`, `--json` or `NO_COLOR` is set.
+Early build. `qualys configure`, `qualys kb`, `qualys hosts` (QID, CVE and `--status`) and `qualys gui` are implemented. A picture banner from `docs/design/` is printed on a terminal on the first run only. Later runs hide it. `--banner` shows it again. `--no-banner`, `--plain`, `--json` and `NO_COLOR` still hide it, and those runs do not count as the first run. The flag is an empty file named `first_run_done` in the config directory.
 
 ## Design decisions so far
 
@@ -250,7 +250,7 @@ Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel 
 - Requests: QID uses the `kb` request (`details=All&ids=<QID>`) then the `hosts` detection request with the default statuses and limit, including the same pagination rules and caps. CVE uses `POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>` (added in Qualys Cloud Platform 10.25).
 - Requests run on a background thread, so keys keep working while a lookup is in progress. A reply to an old search is ignored.
 - E asks for a format: C writes `qid-<QID>-hosts.csv`, J writes `qid-<QID>-hosts.json`. Columns are IP, HOSTNAME, OS, LAST_DETECTED, STATUS and HOST_ID (JSON uses those names as keys, plus QID). An existing file is never overwritten: `-1`, `-2` and so on are added. CSV fields are quoted, and values starting with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe (OWASP CSV injection guidance). The file holds host data, so treat it as sensitive.
-- Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic. On a terminal at least 70 columns and 42 rows the search screen draws the picture banner. `--no-banner` hides it. `--plain` exits and names `qualys kb` and `qualys hosts`. `NO_COLOR` hides the picture as well as the colours.
+- Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic. On a terminal at least 70 columns and 42 rows the search screen draws the picture banner, on the first run or with `--banner`. `--no-banner` hides it. `--plain` exits and names `qualys kb` and `qualys hosts`. `NO_COLOR` hides the picture as well as the colours. `--json` never shows it.
 - Severity labels on screen and in JSON: 1 Minimal, 2 Medium, 3 Serious, 4 Critical, 5 Urgent. These are the Qualys names.
 
 ## Uninstall: `qualys uninstall` and `qualys logout`
