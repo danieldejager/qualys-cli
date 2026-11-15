@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Qualys API calls made by qualys
-  version: 0.9.0-rc1
+  version: 1.0.0
   description: |
     Only the Qualys endpoints and parameters this CLI sends.
     Checked against Qualys API Collection v4.0
