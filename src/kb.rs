@@ -783,6 +783,7 @@ mod tests {
         assert!(e.contains("900099"), "{e}");
         assert!(!out.stdout.contains(PW), "{}", out.stdout);
         let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        crate::jsonschema::check_named("kb", &v).unwrap();
         assert_eq!(v["qids"][0]["qid"], "900001");
         assert_eq!(v["qids"][0]["severity"], "4");
         assert_eq!(v["qids"][0]["severity_label"], "Critical");

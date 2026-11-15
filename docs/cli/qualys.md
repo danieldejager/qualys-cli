@@ -1,0 +1,386 @@
+# qualys CLI reference
+
+Generated from the clap command and the JSON schemas. Do not edit by hand.
+Refresh with `cargo run --bin gen-docs`.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success, including an empty result and a cancelled uninstall |
+| 1 | Operational error: network, API, credentials, a QID that was not found, a removal that failed |
+| 2 | Usage error: unknown flag, missing required flag, conflicting flags |
+
+With `--json` or `-o` / `--output`, a failure is one JSON object on stderr: `{"error":"..."}`.
+Stdout is empty. The schema is [error](schema/error.json).
+
+## JSON output
+
+| Command | Schema |
+| --- | --- |
+| `qualys kb --json` | [kb](schema/kb.json) |
+| `qualys hosts --qid` or `--cve` or `--tag` `--json` | [hosts](schema/hosts.json) |
+| `qualys hosts --export json` and the GUI JSON export | [host-export](schema/host-export.json) (a JSON array of rows) |
+| `qualys hosts --status --json` | [hosts-status](schema/hosts-status.json) |
+| `qualys configure --show --json` | [configure-show](schema/configure-show.json) |
+| `qualys uninstall --json` and `qualys logout --json` | [uninstall](schema/uninstall.json) |
+| `qualys gui --json` | no success document; stderr is [error](schema/error.json) and the exit code is 2 |
+
+`--output FILE` writes that document to the file and leaves stdout empty. It implies `--json`.
+
+## `qualys`
+
+Terminal tool for Qualys
+
+### Global flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--banner` | Print the picture banner even after the first run |
+| `--no-banner` | Do not print the picture banner |
+| `--plain` | No picture and no colour. On gui, exit and use kb or hosts instead |
+| `--json` | One JSON document on stdout, or in --output. No banner or other text on stdout. Errors on stderr are JSON objects |
+| `-o, --output <FILE>` | Write that JSON to a file instead of stdout. Implies --json |
+
+### Examples
+
+Examples:
+  # Set up the default profile (prompts, tests the connection, then saves)
+  qualys configure
+
+  # Look up a QID in the Knowledge Base
+  qualys kb --qid 6600963
+
+  # List hosts with an open detection for that QID
+  qualys hosts --qid 6600963
+
+  # List hosts affected by a CVE (resolved to QIDs first)
+  qualys hosts --cve CVE-2024-12345
+
+  # Severity 4 and 5 trend over the last 90 days by status
+  qualys hosts --status --sev 4,5 --days 90 --trend
+
+  # Remove stored credentials only, or everything the CLI stores
+  qualys logout
+  qualys uninstall --dry-run
+
+  # Full-screen lookup by QID or CVE
+  qualys gui
+
+  # The picture is shown on the first run only. Force it again with --banner
+  qualys --banner kb --qid 6600963
+
+  # Text output with no picture
+  qualys --no-banner kb --qid 6600963
+
+  # No picture and no colour. gui refuses this and names kb and hosts
+  qualys --plain hosts --qid 6600963
+
+  # Help for any command, either form
+  qualys help hosts
+  qualys hosts help
+
+## `qualys configure`
+
+Set up API settings and credentials, test the connection, then save
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `--url <URL>` | API base URL, must be https (default https://qualysapi.qualys.com) |
+| `--username <USERNAME>` | API username |
+| `--password-stdin` | Read the password from stdin (first line). Never pass it as an argument |
+| `--timeout <SECONDS>` | Request timeout in seconds (default 60) |
+| `--no-verify-tls` | Do not verify TLS certificates (not recommended) |
+| `--proxy <PROXY>` | HTTP(S) proxy URL, for example http://proxy.example:3128 |
+| `--no-test` | Skip the connection test |
+| `--show` | Print the non-secret settings for the profile |
+| `--delete` | Remove the profile and its stored password |
+
+### Examples
+
+Examples:
+  # Interactive setup: prompts for URL, username, password (hidden),
+  # timeout, TLS and proxy, tests the connection, saves only on success
+  qualys configure
+
+  # Non-interactive setup, password read from stdin (never as an argument)
+  printf '%s\n' "$QUALYS_PASSWORD" | qualys configure --url https://qualysapi.qualys.com --username myuser --password-stdin
+
+  # A second profile for another platform, behind a proxy
+  qualys configure --profile eu --url https://qualysapi.qualys.eu --proxy http://proxy.example:3128
+
+  # Show the saved settings (password only as (stored) or (not stored))
+  qualys configure --show
+  qualys configure --profile eu --show
+
+  # Remove a profile and its stored password
+  qualys configure --profile eu --delete
+
+  # Settings as JSON. credential_stored is "stored" or "not stored", never the secret
+  qualys configure --show --json
+
+  # The same JSON written to a file; stdout stays empty
+  qualys configure --show --output settings.json
+
+## `qualys kb`
+
+Look up QIDs in the Qualys Knowledge Base (plain text)
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | List the given QIDs (optional; same as without it) |
+| `--qid <QID[,QID...]>` | QID or comma separated QIDs (repeatable, at most 100 per call) Required. |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `--raw` | Print the raw XML response instead of the parsed view |
+| `-v, --verbose` | Print the request URL and form parameters (never credentials) and the response status, content type and size to stderr. Parse errors then include a short response snippet |
+
+### Examples
+
+Examples:
+  # One QID
+  qualys kb --qid 6600963
+
+  # Several QIDs, comma separated or repeated (at most 100 per call)
+  qualys kb --qid 6600963,38170
+  qualys kb --qid 6600963 --qid 38170
+
+  # Same lookup with the explicit --list form
+  qualys kb --list --qid 6600963
+
+  # Another profile, raw XML response
+  qualys kb --profile eu --qid 6600963 --raw
+
+  # Show the request URL and response size on stderr (never the password)
+  qualys kb --qid 6600963 --verbose
+
+  # One JSON document on stdout. Keys follow the current parser and may change
+  qualys kb --qid 6600963 --json
+
+  # Write that JSON to a file instead of stdout
+  qualys kb --qid 6600963 --output qid.json
+
+## `qualys hosts`
+
+List hosts with a detection for QIDs or CVEs, or a severity trend by status
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--qid <QID[,QID...]>` | QID or comma separated QIDs (repeatable, at most 100 per call) |
+| `--cve <CVE[,CVE...]>` | CVE id or comma separated CVE ids (repeatable), resolved to QIDs in the Knowledge Base; the resolved QIDs must fit in one call (at most 100) |
+| `--status <STATUS[,STATUS...]>` | With --qid or --cve: detection status list New, Active, Re-Opened, Fixed (default New,Active,Re-Opened). On its own, with no value: status trend mode (see --sev, --days, --trend, --json) |
+| `--sev <SEV[,SEV...]>` | Status mode: severities to report, 1 to 5, comma separated (default 4,5) |
+| `--days <N>` | Status mode: window length in days ending now, 1 to 3650 (default 90) |
+| `--trend` | Status mode: add weekly tables and a sparkline per severity |
+| `--export <csv|json>` | Write the host table to a new file: csv or json |
+| `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
+| `--ips <IPS>` | Restrict to these IPs or ranges, for example 192.0.2.1-192.0.2.9 |
+| `--ids <IDS>` | Restrict to these host IDs (comma list or ranges) |
+| `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated). Alone, lists detections on hosts with those tags. Also combines with --qid, --cve and --status |
+| `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `--raw` | Print the raw XML of every page instead of the parsed view |
+| `-v, --verbose` | Print each request URL and form parameters (never credentials) and the response status, content type and size to stderr. Parse errors then include a short response snippet |
+
+### Examples
+
+Examples:
+  # Hosts with a New, Active or Re-Opened detection for one QID
+  qualys hosts --qid 6600963
+
+  # Several QIDs, comma separated or repeated (at most 100 per call)
+  qualys hosts --qid 6600963,38170
+  qualys hosts --qid 6600963 --qid 38170
+
+  # Only fixed detections, 500 hosts per page
+  qualys hosts --qid 6600963 --status Fixed --limit 500
+
+  # Restrict to an IP range or to host IDs
+  qualys hosts --qid 6600963 --ips 192.0.2.1-192.0.2.9
+  qualys hosts --qid 6600963 --ids 12345,12350-12360
+
+  # Hosts affected by a CVE: the CVE is resolved to its QIDs in the
+  # Knowledge Base first (printed to stderr), then listed as with --qid
+  qualys hosts --cve CVE-2024-12345
+
+  # Several CVEs, comma separated or repeated; QIDs are deduplicated
+  qualys hosts --cve CVE-2024-12345,CVE-2023-4567
+  qualys hosts --cve cve-2024-12345 --status Fixed --limit 500
+
+  # Another profile, raw XML of every page
+  qualys hosts --profile eu --qid 6600963 --raw
+
+  # Show the request URL and response size on stderr (never the password)
+  qualys hosts --qid 6600963 --verbose
+
+  # Status mode: severity 4 and 5 summary for the last 90 days
+  qualys hosts --status
+
+  # Weekly trend tables and sparklines
+  qualys hosts --status --sev 4,5 --days 90 --trend
+
+  # Severity 5 only over 30 days, as JSON for scripts
+  qualys hosts --status --sev 5 --days 30 --json
+
+  # All severities over a year, weekly trend, one IP range
+  qualys hosts --status --sev 1,2,3,4,5 --days 365 --trend --ips 192.0.2.1-192.0.2.254
+
+  # Same troubleshooting flag in status mode
+  qualys hosts --status --verbose
+
+  # Host list as one JSON document. Keys follow the current parser
+  qualys hosts --qid 6600963 --json
+
+  # Write that JSON to a file. -o implies --json
+  qualys hosts --qid 6600963 -o hosts.json
+
+  # Also write the host table to a new file (csv or json)
+  qualys hosts --qid 6600963 --export csv
+  qualys hosts --cve CVE-2024-12345 --export json
+
+  # Hosts that have the asset tag Web (any detection, default statuses)
+  qualys hosts --tag Web
+
+  # Several tags: repeated or comma separated. any is the default
+  qualys hosts --tag Web,Database --tag Linux
+  qualys hosts --tag Web --tag Database --tag-match any
+
+  # Only hosts that have every listed tag
+  qualys hosts --tag Web,Database --tag-match all
+
+  # Tags narrow a QID, a CVE or a status trend
+  qualys hosts --qid 6600963 --tag Web
+  qualys hosts --cve CVE-2024-12345 --tag Web,Database --tag-match all
+  qualys hosts --status Fixed --tag Web
+  qualys hosts --status --tag Web --json
+
+  # Tag list as JSON, in a file, or exported
+  qualys hosts --tag Web --json
+  qualys hosts --tag Web -o hosts.json
+  qualys hosts --tag Web --export json
+
+One of --qid, --cve, --tag or --status (with no value) is required.
+--tag may be used alone or with --qid, --cve or --status.
+--tag-match any (the default) or all selects hosts with any tag or every tag.
+--status with a value (for example --status Fixed) filters --qid, --cve or --tag.
+--sev, --days and --trend work only in status mode.
+--json is the machine-readable form of a host list and of status mode.
+
+## `qualys gui`
+
+Full-screen lookup by QID or CVE: details, affected hosts, CSV or JSON export
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+
+### Examples
+
+Examples:
+  # Open the screen. Type a QID, a CVE id, tag:Web, or tag:all:Web,Database
+  qualys gui
+
+  # Use another profile
+  qualys gui --profile eu
+
+  # Same layout without colours (any non-empty NO_COLOR)
+  NO_COLOR=1 qualys gui
+
+  # Full-screen lookup without the picture
+  qualys gui --no-banner
+
+  # Show the picture again after the first run
+  qualys gui --banner
+
+  # No picture and no colour: gui exits and names the text commands
+  qualys gui --plain
+
+  # The screen is not JSON; this exits with a JSON error on stderr
+  qualys gui --json
+
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
+/ or S new search; E then C exports CSV, E then J exports JSON
+(qid-<QID>-hosts.csv or .json, never overwrites); C copies the
+selected IP on the host table, and every IP on the host detail screen,
+through the terminal (OSC 52); Q quits.
+Needs an interactive terminal of at least 80x24.
+
+## `qualys uninstall`
+
+Remove stored credentials, config and cache from this computer
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | List what would be removed and change nothing |
+| `-y, --yes` | Do not ask for confirmation (required when not in a terminal) |
+
+### Examples
+
+Examples:
+  # List what would be removed, change nothing
+  qualys uninstall --dry-run
+
+  # Remove everything after a y/N prompt
+  qualys uninstall
+
+  # Remove everything without a prompt (needed in scripts and pipes)
+  qualys uninstall --yes
+
+  # One JSON status object on stdout, or in a file
+  qualys uninstall --dry-run --json
+  qualys uninstall --dry-run --output remove.json
+
+Removes every keystore entry (service qualys-cli, one account per profile),
+the config directory and any cache or data directory. It never deletes the
+program itself; it prints the command to do that. Exit 0 when done or
+nothing to remove, 1 if any item could not be removed, 2 on bad usage.
+
+## `qualys logout`
+
+Remove only the stored credentials (keeps config and cache)
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | List the stored credentials that would be removed, change nothing |
+| `-y, --yes` | Accepted for scripts; logout never prompts |
+
+### Examples
+
+Examples:
+  # Show which stored credentials would be removed
+  qualys logout --dry-run
+
+  # Remove the stored credentials of every profile (no prompt)
+  qualys logout
+
+  # One JSON status object
+  qualys logout --json
+
+Only keystore entries are removed; config.toml stays, so qualys configure
+can store a password again. Logout does not prompt because nothing else is
+touched; --yes is accepted for scripts.
+

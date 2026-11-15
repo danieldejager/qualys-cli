@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "One row of `qualys hosts --export json` and the GUI JSON export.",
+  "properties": {
+    "HOSTNAME": {
+      "type": "string"
+    },
+    "HOST_ID": {
+      "type": "string"
+    },
+    "IP": {
+      "type": "string"
+    },
+    "LAST_DETECTED": {
+      "type": "string"
+    },
+    "OS": {
+      "type": "string"
+    },
+    "QID": {
+      "type": "string"
+    },
+    "STATUS": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "HOSTNAME",
+    "HOST_ID",
+    "IP",
+    "LAST_DETECTED",
+    "OS",
+    "QID",
+    "STATUS"
+  ],
+  "title": "HostExportRow",
+  "type": "object"
+}

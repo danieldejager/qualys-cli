@@ -665,6 +665,7 @@ mod tests {
         r.result.unwrap();
         assert!(!r.out.contains(PW), "{}", r.out);
         let v: serde_json::Value = serde_json::from_str(&r.out).unwrap();
+        crate::jsonschema::check_named("configure-show", &v).unwrap();
         assert_eq!(v["credential_stored"], "stored");
         assert_eq!(v["username"], "alice");
         assert_eq!(v["credential_from_env"], true);

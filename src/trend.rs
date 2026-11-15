@@ -1066,6 +1066,8 @@ mod tests {
     fn json_output() {
         let r = compute(&synthetic(), &[5, 4, 3], now(), 90);
         let j = render_json(&r, true);
+        let parsed: serde_json::Value = serde_json::from_str(&j).unwrap();
+        crate::jsonschema::check_named("hosts-status", &parsed).unwrap();
         assert!(j.starts_with(
             "{\"window\":{\"days\":90,\"start\":\"2026-08-03\",\"end\":\"2026-11-01\"}"
         ));
@@ -1075,6 +1077,8 @@ mod tests {
         assert_eq!(j.matches('{').count(), j.matches('}').count());
         assert_eq!(j.matches('[').count(), j.matches(']').count());
         let j = render_json(&r, false);
+        let parsed: serde_json::Value = serde_json::from_str(&j).unwrap();
+        crate::jsonschema::check_named("hosts-status", &parsed).unwrap();
         assert!(!j.contains("\"weeks\""));
     }
 

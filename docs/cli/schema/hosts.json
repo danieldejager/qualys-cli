@@ -1,0 +1,158 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "DetectionDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "first_found": {
+          "type": "string"
+        },
+        "last_fixed": {
+          "type": "string"
+        },
+        "last_found": {
+          "type": "string"
+        },
+        "last_reopened": {
+          "type": "string"
+        },
+        "qid": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "severity_label": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "times_found": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "first_found",
+        "last_fixed",
+        "last_found",
+        "last_reopened",
+        "qid",
+        "severity",
+        "severity_label",
+        "status",
+        "times_found",
+        "type"
+      ],
+      "type": "object"
+    },
+    "HostDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "detections": {
+          "items": {
+            "$ref": "#/definitions/DetectionDoc"
+          },
+          "type": "array"
+        },
+        "dns": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "last_scan": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "netbios": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "tracking": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detections",
+        "dns",
+        "id",
+        "ip",
+        "last_scan",
+        "name",
+        "netbios",
+        "os",
+        "tracking"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "export_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "hosts": {
+      "items": {
+        "$ref": "#/definitions/HostDoc"
+      },
+      "type": "array"
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "qids": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "status": {
+      "type": "string"
+    },
+    "tag_match": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tags": {
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "truncated": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "hosts",
+    "qids",
+    "status"
+  ],
+  "title": "HostsDoc",
+  "type": "object"
+}

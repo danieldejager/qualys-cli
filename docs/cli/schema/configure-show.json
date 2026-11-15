@@ -1,0 +1,66 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "auth": {
+      "type": "string"
+    },
+    "config_file": {
+      "type": "string"
+    },
+    "configured": {
+      "type": "boolean"
+    },
+    "credential_from_env": {
+      "type": "boolean"
+    },
+    "credential_store": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "credential_stored": {
+      "type": "string"
+    },
+    "profile": {
+      "type": "string"
+    },
+    "proxy": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timeout_secs": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "url": {
+      "type": "string"
+    },
+    "username": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "verify_tls": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "auth",
+    "config_file",
+    "configured",
+    "credential_from_env",
+    "credential_stored",
+    "profile",
+    "timeout_secs",
+    "url",
+    "verify_tls"
+  ],
+  "title": "ShowDoc",
+  "type": "object"
+}

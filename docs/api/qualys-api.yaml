@@ -1,0 +1,325 @@
+openapi: 3.0.3
+info:
+  title: Qualys API calls made by qualys
+  version: 0.9.0-rc1
+  description: |
+    Only the Qualys endpoints and parameters this CLI sends.
+    Checked against Qualys API Collection v4.0
+    (https://documenter.getpostman.com/view/7159960/SVzw51A9).
+    The collection has no sample XML, so response element names are marked
+    unconfirmed unless the collection describes that field.
+    No request in this file is sent to Qualys.
+servers:
+  - url: https://qualysapi.qualys.com
+    description: Platform URL from qualys configure. The CLI uses the saved URL.
+security:
+  - basicAuth: []
+tags:
+  - name: knowledge-base
+  - name: host-list-detection
+paths:
+  /api/2.0/fo/knowledge_base/vuln/:
+    post:
+      tags: [knowledge-base]
+      operationId: knowledgeBaseList
+      summary: KnowledgeBase list
+      description: |
+        Used by the connection test, `qualys kb`, CVE resolution, and the
+        severity fallback in `qualys hosts --status`.
+        The collection's "Test KnowledgeBase Access" and "Knowledge base,
+        list QIDs" examples use this path with the trailing slash.
+      parameters:
+        - $ref: "#/components/parameters/RequestedWith"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/KnowledgeBaseForm"
+      responses:
+        "200":
+          description: |
+            XML body. An empty body is treated as no records.
+            SIMPLE_RETURN is an API error even on HTTP 200.
+          content:
+            application/xml:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBaseXml"
+        "401":
+          description: Authentication failed.
+        "403":
+          description: The account may not call this API.
+        "429":
+          description: Rate limited.
+  /api/2.0/fo/asset/host/vm/detection/:
+    post:
+      tags: [host-list-detection]
+      operationId: hostListDetection
+      summary: Host List Detection
+      description: |
+        Used by `qualys hosts` (QID, CVE, tag, and status trend) and by
+        `qualys gui`. The collection's Host List Detection examples use this
+        path with the trailing slash.
+      parameters:
+        - $ref: "#/components/parameters/RequestedWith"
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/HostListDetectionForm"
+      responses:
+        "200":
+          description: |
+            XML body. An empty body means no detections.
+            A WARNING/URL continues paging with id_min on the same host.
+          content:
+            application/xml:
+              schema:
+                $ref: "#/components/schemas/HostListDetectionXml"
+        "204":
+          description: Empty body. The CLI treats this as no detections.
+        "401":
+          description: Authentication failed.
+        "403":
+          description: The account may not call this API.
+        "429":
+          description: Rate limited.
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: |
+        Username and password. The password comes from the OS credential
+        store or QUALYS_PASSWORD. It is never written to a file or to a log.
+  parameters:
+    RequestedWith:
+      name: X-Requested-With
+      in: header
+      required: true
+      schema:
+        type: string
+        enum: [qualys-cli]
+      description: |
+        The collection sends X-Requested-With with the client name
+        QualysPostman. This CLI sends qualys-cli.
+  schemas:
+    KnowledgeBaseForm:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [list]
+          description: Required. Confirmed in the collection. list downloads records.
+        details:
+          type: string
+          enum: [All, Basic]
+          description: |
+            Confirmed as a parameter. The collection's QID example uses All.
+            qualys kb sends All. CVE lookup and the severity fallback send Basic.
+        ids:
+          type: string
+          description: |
+            Confirmed. Comma-separated QIDs. qualys kb and the severity
+            fallback send this. The connection test sends ids=1.
+        cve:
+          type: string
+          description: |
+            Unconfirmed in Qualys API Collection v4.0. The word cve does not
+            appear in that collection. The CLI still sends cve=<CVE> for
+            qualys hosts --cve and the GUI CVE search. That lookup is
+            described in the Qualys Cloud Platform 10.25 API release notes.
+          x-qualys-confirmed: false
+    KnowledgeBaseXml:
+      type: object
+      description: |
+        Element names the parser reads. Unconfirmed as a response document:
+        the collection has no sample XML. SIMPLE_RETURN/RESPONSE/CODE and
+        TEXT are the error shape the CLI recognises.
+      properties:
+        root:
+          type: string
+          description: A name ending in VULN_LIST_OUTPUT, or SIMPLE_RETURN.
+          x-qualys-confirmed: false
+        VULN:
+          type: object
+          description: Child of VULN_LIST. Unconfirmed as a response element.
+          x-qualys-confirmed: false
+          properties:
+            QID: {type: string}
+            TITLE: {type: string}
+            SEVERITY_LEVEL: {type: string}
+            VULN_TYPE: {type: string}
+            CATEGORY: {type: string}
+            PUBLISHED_DATETIME: {type: string}
+            LAST_SERVICE_MODIFICATION_DATETIME: {type: string}
+            PATCHABLE: {type: string}
+            PCI_FLAG: {type: string}
+            DIAGNOSIS: {type: string}
+            CONSEQUENCE: {type: string}
+            SOLUTION: {type: string}
+            CVE_LIST:
+              type: object
+              properties:
+                CVE:
+                  type: object
+                  properties:
+                    ID: {type: string}
+                    URL: {type: string}
+        CODE: {type: string, description: SIMPLE_RETURN error code.}
+        TEXT: {type: string, description: SIMPLE_RETURN error text.}
+    HostListDetectionForm:
+      type: object
+      required: [action, output_format]
+      properties:
+        action:
+          type: string
+          enum: [list]
+          description: Required. Confirmed.
+        output_format:
+          type: string
+          enum: [XML]
+          description: |
+            Confirmed. The collection's enabled examples set XML, which is
+            also the API default. Every Host List Detection request from
+            this CLI sends XML.
+        qids:
+          type: string
+          description: |
+            Confirmed. Comma-separated QIDs. Sent for --qid and for the QIDs
+            resolved from --cve. Omitted when the search is only --tag, so
+            the API returns detections on the tagged hosts.
+        status:
+          type: string
+          description: |
+            Confirmed values New, Active, Re-Opened, Fixed, comma-separated.
+            The list default is New,Active,Re-Opened. Status trend mode sends
+            New,Active,Re-Opened,Fixed. The CLI does not put spaces after commas.
+        truncation_limit:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          description: Confirmed. CLI default 1000. The collection's pagination example uses 25.
+        id_min:
+          type: integer
+          description: |
+            Confirmed. Sent on later pages. Taken from WARNING/URL when that
+            URL is https on the same host, otherwise last host id plus 1.
+        ips:
+          type: string
+          description: Confirmed. Optional host IP filter.
+        ids:
+          type: string
+          description: Confirmed. Optional host id filter. The collection's examples use a range.
+        severities:
+          type: string
+          description: |
+            Confirmed. Sent only by qualys hosts --status. Comma-separated
+            levels 1 to 5. The collection also allows a dash range; the CLI
+            does not send one.
+        show_reopened_info:
+          type: string
+          enum: ["1"]
+          description: |
+            Confirmed as a parameter. The description says 1 adds reopened
+            dates. Sent only by qualys hosts --status. The sample value in
+            the form is 0 and the field is disabled; the CLI sends 1.
+        show_results:
+          type: string
+          enum: ["0"]
+          description: |
+            Confirmed. Results are included unless this is 0. Sent only by
+            qualys hosts --status, because the trend does not read results.
+        use_tags:
+          type: string
+          enum: ["1"]
+          description: |
+            Confirmed on the Host List Detection examples (Export New, Active,
+            Re-Open Vulnerability Data using HLD, and the Fixed and pagination
+            copies). 1 selects hosts by asset tag. Sent only with --tag.
+        tag_set_by:
+          type: string
+          enum: [name]
+          description: |
+            Confirmed. id is the API default; name selects tags by name.
+            The CLI sends name because --tag takes names. The sample value
+            in those examples is name.
+        tag_include_selector:
+          type: string
+          enum: [any, all]
+          description: |
+            Confirmed. any (the default) means a host with at least one of
+            the tags. all means a host with every tag. --tag-match sets this.
+            The sample value in the examples is any.
+        tag_set_include:
+          type: string
+          description: |
+            Confirmed. Comma-separated tag names. The CLI joins --tag values
+            in the order given, without duplicates.
+    HostListDetectionXml:
+      type: object
+      description: |
+        Element names the parser reads. The collection describes some of
+        these names as form fields, not as a sample response, so the
+        response shape is unconfirmed. A real body that uses different
+        child names shows blanks.
+      properties:
+        root:
+          type: string
+          description: HOST_LIST_VM_DETECTION_OUTPUT, or SIMPLE_RETURN.
+          x-qualys-confirmed: false
+        HOST:
+          type: object
+          x-qualys-confirmed: false
+          properties:
+            ID: {type: string}
+            IP: {type: string}
+            TRACKING_METHOD: {type: string}
+            OS: {type: string}
+            DNS: {type: string}
+            NETBIOS: {type: string}
+            LAST_SCAN_DATETIME:
+              type: string
+              description: Described in the collection as the most recent vulnerability scan of the asset.
+            LAST_VM_SCANNED_DATE:
+              type: string
+              description: Described in the collection. Used when LAST_SCAN_DATETIME is empty.
+            DETECTION_LIST:
+              type: object
+              properties:
+                DETECTION:
+                  type: object
+                  x-qualys-confirmed: false
+                  properties:
+                    QID: {type: string}
+                    TYPE: {type: string}
+                    SEVERITY: {type: string}
+                    STATUS: {type: string}
+                    FIRST_FOUND_DATETIME:
+                      type: string
+                      description: The name is in the collection.
+                    LAST_FOUND_DATETIME:
+                      type: string
+                      description: The name is in the collection.
+                    TIMES_FOUND: {type: string, x-qualys-confirmed: false}
+                    LAST_FIXED_DATETIME:
+                      type: string
+                      description: The name is in the collection.
+                    LAST_REOPENED_DATETIME:
+                      type: string
+                      description: |
+                        Unconfirmed. show_reopened_info=1 is described as
+                        adding first and last reopened dates without element
+                        names. The CLI reads this child.
+                      x-qualys-confirmed: false
+        WARNING:
+          type: object
+          properties:
+            URL:
+              type: string
+              description: Next page. Unconfirmed as a response element. The CLI accepts it only when it is https on the configured host.
+              x-qualys-confirmed: false
+        CODE: {type: string}
+        TEXT: {type: string}
