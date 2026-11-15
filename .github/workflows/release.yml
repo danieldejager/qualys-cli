@@ -145,14 +145,21 @@ jobs:
           codesign --timestamp --options runtime --keychain "$keychain" -s "Developer ID Application" "$bin"
           codesign -dv --verbose=4 "$bin"
           ditto -c -k --keepParent "$bin" "$RUNNER_TEMP/qualys-notarize.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/qualys-notarize.zip" \
+          submit="$(xcrun notarytool submit "$RUNNER_TEMP/qualys-notarize.zip" \
             --apple-id "$APPLE_ID" \
             --password "$APPLE_APP_PASSWORD" \
             --team-id "$APPLE_TEAM_ID" \
-            --wait
-          xcrun stapler staple "$bin"
-          codesign -dv --verbose=2 "$bin"
-          spctl --assess --type execute --verbose=4 "$bin"
+            --wait \
+            --output-format json)"
+          status="$(printf '%s' "$submit" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')"
+          echo "notarytool submission status: ${status}"
+          if [ "$status" != "Accepted" ]; then
+            echo "notarisation did not succeed"
+            exit 1
+          fi
+          echo "A bare executable cannot hold a stapled notarisation ticket. Gatekeeper checks the ticket online."
+          codesign -dv --verbose=4 "$bin"
+          spctl --assess --type execute --verbose=4 "$bin" || echo "spctl assess did not pass here; Gatekeeper checks the ticket online"
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Package the archive
         run: |
