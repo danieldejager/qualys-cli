@@ -5,6 +5,7 @@
 //! match the mockup exactly. Pure: state in, cells out.
 
 use super::state::{App, Screen, StatusKind};
+use crate::findings::FlatRow;
 use crate::hosts::{name_of, Host};
 use crate::kb::Vuln;
 use ratatui::buffer::Buffer;
@@ -318,6 +319,95 @@ fn host_count(app: &App) -> String {
     }
 }
 
+fn wrap_lines(text: &str, width: usize) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return vec!["(none)".into()];
+    }
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in words {
+        if cur.is_empty() {
+            cur = fit(word, width);
+            continue;
+        }
+        if cur.chars().count() + 1 + word.chars().count() <= width {
+            cur.push(' ');
+            cur.push_str(word);
+        } else {
+            lines.push(cur);
+            cur = fit(word, width);
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+fn paint_lines(c: &mut Canvas, mut y: u16, end: u16, text: &str) -> u16 {
+    let width = (c.w.saturating_sub(4)) as usize;
+    for line in wrap_lines(text, width) {
+        if y > end {
+            break;
+        }
+        c.text(y, &line, c.t.value);
+        y += 1;
+    }
+    y
+}
+
+fn cve_line(row: &FlatRow) -> String {
+    let ids: Vec<&str> = row
+        .finding
+        .cves
+        .iter()
+        .map(|c| c.id.as_str())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if ids.is_empty() {
+        "none listed".into()
+    } else {
+        ids.join("  ")
+    }
+}
+
+/// Host, QID, title, severity, CVEs, then the solution and description.
+fn draw_finding(c: &mut Canvas, h: u16, row: Option<&FlatRow>) {
+    for y in 3..h.saturating_sub(4) {
+        c.sides(y);
+    }
+    let Some(row) = row else {
+        c.text(3, "No open patchable finding selected.", c.t.base);
+        c.hline(h - 4, "╠", "═", "╣", &[]);
+        return;
+    };
+    let sev = format!(
+        "{}  {}",
+        severity_bar(&row.finding.severity),
+        severity_label(&row.finding.severity)
+    );
+    c.field(3, "HOST", &row.host_name);
+    c.field(
+        4,
+        "QID",
+        &format!("{}    {}", row.finding.qid, row.finding.status),
+    );
+    c.field(5, "TITLE", &row.finding.title);
+    c.field(6, "SEVERITY", &sev);
+    c.field(7, "CVE", &cve_line(row));
+    c.text(8, "SOLUTION", c.t.label);
+    let mid = 8 + ((h.saturating_sub(14)) / 2).max(2);
+    let next = paint_lines(c, 9, mid.saturating_sub(1), &row.finding.solution);
+    let desc_at = next.max(mid);
+    if desc_at < h - 5 {
+        c.text(desc_at, "DESCRIPTION", c.t.label);
+        paint_lines(c, desc_at + 1, h - 5, &row.finding.description);
+    }
+    c.hline(h - 4, "╠", "═", "╣", &[]);
+}
+
 fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'static str)] {
     if choosing_export {
         return &[("C", "CSV"), ("J", "JSON"), ("ESC", "Cancel")];
@@ -341,6 +431,22 @@ fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'
         ],
         Screen::HostDetail => &[
             ("UP/DOWN", "Host"),
+            ("ESC", "Back"),
+            ("E", "Export"),
+            ("C", "Copy"),
+            ("/", "Search"),
+            ("Q", "Quit"),
+        ],
+        Screen::Findings => &[
+            ("UP/DOWN", "Move"),
+            ("ENTER", "Detail"),
+            ("E", "Export"),
+            ("C", "Copy"),
+            ("/", "Search"),
+            ("Q", "Quit"),
+        ],
+        Screen::FindingDetail => &[
+            ("UP/DOWN", "Finding"),
             ("ESC", "Back"),
             ("E", "Export"),
             ("C", "Copy"),
@@ -389,6 +495,8 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
             }
         }
         Screen::HostDetail => "HOST DETAIL",
+        Screen::Findings => "FINDINGS",
+        Screen::FindingDetail => "FINDING",
     };
     put(
         c.buf,
@@ -427,10 +535,14 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
             let x = put(c.buf, x, prompt, &app.input, t.value, w - 3 - x);
             put(c.buf, x, prompt, "█", t.value, 1);
             c.text(prompt + 1, "", t.base);
-            c.text(prompt + 2, "Type a QID (digits only) or a CVE id", t.base);
+            c.text(
+                prompt + 2,
+                "Type a QID, a CVE id (CVE-YYYY-NNNN), or tag:Name.",
+                t.base,
+            );
             c.text(
                 prompt + 3,
-                "(CVE-YYYY-NNNN), or tag:Name / tag:all:A,B, then ENTER.",
+                "findings:host or findings:tag:Name lists open patchable QIDs.",
                 t.base,
             );
             let divider = prompt + 4;
@@ -582,6 +694,54 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
                     sel: None,
                 },
             );
+        }
+        Screen::Findings => {
+            let host = app.findings_host.clone().unwrap_or_else(|| "(any)".into());
+            let tags = if app.findings_tags.is_empty() {
+                "(none)".into()
+            } else {
+                app.findings_tags.join(", ")
+            };
+            c.field(3, "HOST", &host);
+            c.field(4, "TAGS", &tags);
+            c.field(5, "MATCH", &app.findings_match);
+            c.field(6, "OPEN", "New, Active, Re-Opened, patch available");
+            let rows = app
+                .finding_rows
+                .iter()
+                .map(|r| {
+                    vec![
+                        if r.host_name.is_empty() {
+                            r.host_ip.clone()
+                        } else {
+                            r.host_name.clone()
+                        },
+                        r.finding.qid.clone(),
+                        match r.finding.severity.trim() {
+                            "" => String::new(),
+                            n => format!("{n}/5"),
+                        },
+                        r.finding.title.clone(),
+                    ]
+                })
+                .collect();
+            let n = app.finding_rows.len();
+            app.page_rows = draw_table(
+                &mut c,
+                h,
+                Table {
+                    title: format!("OPEN PATCHABLE FINDINGS ({n})"),
+                    headers: &["HOST", "QID", "SEV", "TITLE"],
+                    fixed: vec![24, 10, 6],
+                    rows,
+                    sel: Some(app.sel),
+                },
+            );
+        }
+        Screen::FindingDetail => {
+            let row = app.finding_rows.get(app.sel).cloned();
+            draw_finding(&mut c, h, row.as_ref());
+            app.page_rows = app.page_rows.max(1);
         }
     }
 
@@ -839,5 +999,55 @@ pub mod tests {
         let expect = format!("v{}.{}", parts.next().unwrap(), parts.next().unwrap());
         assert_eq!(short_version(), expect);
         assert_eq!(short_version(), "v1.0");
+    }
+
+    #[test]
+    fn findings_screen_is_host_qid_title_without_a_reboot_control() {
+        let mut app = App::new();
+        app.screen = Screen::Findings;
+        app.findings_view = true;
+        app.findings_host = Some("192.0.2.10".into());
+        app.findings_tags = vec!["SDC".into()];
+        app.findings_match = "any".into();
+        app.finding_rows = vec![crate::findings::FlatRow {
+            host_name: "host-a.example.invalid".into(),
+            host_ip: "192.0.2.10".into(),
+            host_id: "1001".into(),
+            finding: crate::findings::Finding {
+                qid: "900001".into(),
+                title: "Synthetic Example Remote Code Execution".into(),
+                description: "Synthetic diagnosis text.".into(),
+                severity: "4".into(),
+                status: "Active".into(),
+                cves: vec![crate::kb::Cve {
+                    id: "CVE-2099-0001".into(),
+                    url: String::new(),
+                }],
+                solution: "Synthetic solution text.".into(),
+            },
+        }];
+        app.sel = 0;
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        let text = all_text(&b);
+        assert!(text.contains("FINDINGS"), "{text}");
+        assert!(text.contains("OPEN PATCHABLE FINDINGS (1)"));
+        assert!(text.contains("HOST"));
+        assert!(text.contains("900001"));
+        assert!(
+            text.contains("Synthetic Example Remote Code Execution")
+                || text.contains("Synthetic Example")
+        );
+        assert!(!text.to_ascii_lowercase().contains("no-reboot"));
+        assert!(!text.contains("REBOOT"));
+        app.screen = Screen::FindingDetail;
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        let text = all_text(&b);
+        assert!(text.contains("FINDING"));
+        assert!(text.contains("900001"));
+        assert!(text.contains("SOLUTION"));
+        assert!(text.contains("Synthetic solution"));
+        assert!(text.contains("CVE-2099-0001"));
+        assert!(text.contains("DESCRIPTION"));
+        assert!(!text.to_ascii_lowercase().contains("no-reboot"));
     }
 }

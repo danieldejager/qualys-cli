@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "One row of the GUI findings export (`findings-*.json`).",
+  "properties": {
+    "CVES": {
+      "type": "string"
+    },
+    "DESCRIPTION": {
+      "type": "string"
+    },
+    "HOST": {
+      "type": "string"
+    },
+    "HOST_ID": {
+      "type": "string"
+    },
+    "IP": {
+      "type": "string"
+    },
+    "QID": {
+      "type": "string"
+    },
+    "SEVERITY": {
+      "type": "string"
+    },
+    "SOLUTION": {
+      "type": "string"
+    },
+    "STATUS": {
+      "type": "string"
+    },
+    "TITLE": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "CVES",
+    "DESCRIPTION",
+    "HOST",
+    "HOST_ID",
+    "IP",
+    "QID",
+    "SEVERITY",
+    "SOLUTION",
+    "STATUS",
+    "TITLE"
+  ],
+  "title": "FindingsExportRow",
+  "type": "object"
+}

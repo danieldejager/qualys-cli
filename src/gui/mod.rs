@@ -22,6 +22,7 @@ pub mod view;
 
 use crate::config::{self, Settings};
 use crate::conntest::{self, DETECTION_PATH};
+use crate::findings;
 use crate::hosts::{self, Collected};
 use crate::kb::{self, Fetcher};
 use crate::secrets::KeyringStore;
@@ -68,6 +69,35 @@ pub fn load(
                 match_mode: match_mode.clone(),
                 hosts,
                 truncated,
+            })
+        }
+        Query::Findings {
+            host,
+            tags,
+            match_mode,
+        } => {
+            let args = findings::Args {
+                host: host.clone(),
+                tags: tags.clone(),
+                tag_match: if tags.is_empty() {
+                    None
+                } else {
+                    Some(match_mode.clone())
+                },
+                ..Default::default()
+            };
+            let prepared = findings::prepare(&args)?;
+            let report = findings::fetch_report(
+                det_fetch, kb_fetch, settings, username, password, &prepared,
+            )?;
+            let rows = report.rows();
+            Ok(Loaded::Findings {
+                host: report.host,
+                tags: report.tags,
+                match_mode: report.tag_match.unwrap_or_else(|| "any".into()),
+                rows,
+                truncated: report.truncated,
+                note: report.note,
             })
         }
         Query::Qid(q) => {
@@ -124,7 +154,7 @@ pub fn run(args: &Args) -> Result<(), String> {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         return Err(
             "qualys gui needs an interactive terminal (stdin and stdout must be a TTY); \
-                    use qualys kb or qualys hosts for plain output"
+                    use qualys kb, qualys hosts or qualys findings for plain output"
                 .into(),
         );
     }
@@ -181,21 +211,39 @@ pub fn run(args: &Args) -> Result<(), String> {
             }
             Action::ExportCsv | Action::ExportJson => {
                 let json = matches!(action, Action::ExportJson);
-                let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
-                let r = std::env::current_dir()
-                    .map_err(|e| e.to_string())
-                    .and_then(|d| {
-                        if app.vuln.is_none() && !app.tags.is_empty() {
-                            let stem = crate::hosts::export_stem(&[], &app.tags);
-                            let ext = if json { "json" } else { "csv" };
-                            crate::hosts::export_named(&d, &stem, &[], &app.hosts, ext)
-                        } else if json {
-                            crate::hosts::export_gui_json(&d, &qid, &app.hosts)
-                        } else {
-                            csv::export(&d, &qid, &app.hosts)
-                        }
-                    });
-                app.on_exported(r.map(|p| p.display().to_string()));
+                if matches!(
+                    app.screen,
+                    state::Screen::Findings | state::Screen::FindingDetail
+                ) {
+                    let ext = if json { "json" } else { "csv" };
+                    let stem =
+                        findings::export_stem(app.findings_host.as_deref(), &app.findings_tags);
+                    let rows = app.finding_rows.clone();
+                    let n = rows.len();
+                    let r = std::env::current_dir()
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| findings::export_named(&d, &stem, &rows, ext));
+                    match r {
+                        Ok(p) => app.info(format!("Exported {n} findings to {}", p.display())),
+                        Err(e) => app.error(format!("Export failed: {e}")),
+                    }
+                } else {
+                    let qid = app.vuln.as_ref().map(|v| v.qid.clone()).unwrap_or_default();
+                    let r = std::env::current_dir()
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| {
+                            if app.vuln.is_none() && !app.tags.is_empty() {
+                                let stem = crate::hosts::export_stem(&[], &app.tags);
+                                let ext = if json { "json" } else { "csv" };
+                                crate::hosts::export_named(&d, &stem, &[], &app.hosts, ext)
+                            } else if json {
+                                crate::hosts::export_gui_json(&d, &qid, &app.hosts)
+                            } else {
+                                csv::export(&d, &qid, &app.hosts)
+                            }
+                        });
+                    app.on_exported(r.map(|p| p.display().to_string()));
+                }
             }
         }
     }
@@ -336,6 +384,49 @@ mod tests {
         assert_eq!(names, ["Web", "Database"]);
         assert_eq!(match_mode, "all");
         assert_eq!(hosts.len(), 3);
+    }
+
+    #[test]
+    fn findings_lookup_joins_detection_to_patchable_kb_records() {
+        let det_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            assert!(f.contains(&("ips", "192.0.2.10")));
+            assert!(f.contains(&("status", "New,Active,Re-Opened")));
+            assert!(!f.iter().any(|(k, _)| *k == "qids"));
+            Ok((
+                200,
+                include_str!("../testdata/findings_detection_synthetic.xml").to_string(),
+            ))
+        };
+        let kb_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            assert!(f.contains(&("is_patchable", "1")));
+            assert!(f.contains(&("details", "All")));
+            Ok((
+                200,
+                include_str!("../testdata/kb_vuln_list_synthetic.xml").to_string(),
+            ))
+        };
+        let r = load(
+            &Query::Findings {
+                host: Some("192.0.2.10".into()),
+                tags: vec![],
+                match_mode: "any".into(),
+            },
+            &kb_fetch,
+            &det_fetch,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap();
+        let Loaded::Findings { rows, note, .. } = r else {
+            panic!("findings")
+        };
+        assert!(note.is_none(), "{note:?}");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].finding.qid, "900001");
+        assert_eq!(rows[0].host_ip, "192.0.2.10");
+        assert!(rows[0].finding.solution.contains("Synthetic solution"));
+        assert!(!rows.iter().any(|r| r.finding.qid == "900002"));
     }
 
     #[test]

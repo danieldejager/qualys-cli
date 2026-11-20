@@ -182,6 +182,11 @@ pub struct Host {
     pub netbios: String,
     pub last_scan: String,
     pub detections: Vec<Detection>,
+    /// `DNS_DATA/HOSTNAME` when the body includes it. Empty otherwise.
+    /// Not part of the hosts JSON document.
+    pub hostname: String,
+    /// `DNS_DATA/FQDN` when the body includes it. Empty otherwise.
+    pub fqdn: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -195,6 +200,13 @@ pub enum Parsed {
         code: String,
         text: String,
     },
+}
+
+fn dns_data_text(host: roxmltree::Node, name: &str) -> String {
+    host.children()
+        .find(|c| c.has_tag_name("DNS_DATA"))
+        .map(|d| child_text(d, name))
+        .unwrap_or_default()
 }
 
 /// Tolerant parser. Element names UNCONFIRMED (see module docs).
@@ -239,6 +251,8 @@ pub fn parse(xml: &str) -> Result<Parsed, String> {
                 dns: child_text(h, "DNS"),
                 netbios: child_text(h, "NETBIOS"),
                 last_scan,
+                hostname: dns_data_text(h, "HOSTNAME"),
+                fqdn: dns_data_text(h, "FQDN"),
                 detections: h
                     .children()
                     .filter(|c| c.has_tag_name("DETECTION_LIST"))
@@ -795,7 +809,7 @@ pub fn export_stem(qids: &[String], tags: &[String]) -> String {
     }
 }
 
-fn file_token(name: &str) -> String {
+pub(crate) fn file_token(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -876,7 +890,7 @@ fn export_csv(qids: &[String], hosts: &[Host]) -> String {
     out
 }
 
-fn csv_cell(v: &str) -> String {
+pub(crate) fn csv_cell(v: &str) -> String {
     let mut s = String::new();
     if v.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         s.push('\'');
@@ -913,7 +927,7 @@ fn export_json_text(qids: &[String], hosts: &[Host]) -> String {
     serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into())
 }
 
-fn write_fresh(
+pub(crate) fn write_fresh(
     dir: &std::path::Path,
     stem: &str,
     ext: &str,

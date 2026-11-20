@@ -24,8 +24,9 @@ paths:
       operationId: knowledgeBaseList
       summary: KnowledgeBase list
       description: |
-        Used by the connection test, `qualys kb`, CVE resolution, and the
-        severity fallback in `qualys hosts --status`.
+        Used by the connection test, `qualys kb`, CVE resolution, the
+        severity fallback in `qualys hosts --status`, and `qualys findings`
+        (details=All, ids of the open QIDs, is_patchable=1).
         The collection's "Test KnowledgeBase Access" and "Knowledge base,
         list QIDs" examples use this path with the trailing slash.
       parameters:
@@ -57,9 +58,10 @@ paths:
       operationId: hostListDetection
       summary: Host List Detection
       description: |
-        Used by `qualys hosts` (QID, CVE, tag, and status trend) and by
-        `qualys gui`. The collection's Host List Detection examples use this
-        path with the trailing slash.
+        Used by `qualys hosts` (QID, CVE, tag, and status trend), by
+        `qualys findings` (open detections for one host or tag, no qids
+        filter), and by `qualys gui`. The collection's Host List Detection
+        examples use this path with the trailing slash.
       parameters:
         - $ref: "#/components/parameters/RequestedWith"
       requestBody:
@@ -131,6 +133,15 @@ components:
             appear in that collection. The CLI still sends cve=<CVE> for
             qualys hosts --cve and the GUI CVE search. That lookup is
             described in the Qualys Cloud Platform 10.25 API release notes.
+          x-qualys-confirmed: false
+        is_patchable:
+          type: string
+          enum: ["1"]
+          description: |
+            Sent only by qualys findings, as 1. The current Qualys
+            KnowledgeBase Download API says 1 returns vulnerabilities that
+            have a patch. The CLI still keeps a record only when the
+            PATCHABLE element is 1. Not checked against the 2019 collection.
           x-qualys-confirmed: false
     KnowledgeBaseXml:
       type: object
@@ -209,7 +220,18 @@ components:
             URL is https on the same host, otherwise last host id plus 1.
         ips:
           type: string
-          description: Confirmed. Optional host IP filter.
+          description: |
+            Confirmed. Optional host IP filter. qualys findings sends one
+            IPv4 address here for --host.
+        ipv6:
+          type: string
+          description: |
+            One IPv6 address. qualys findings sends it for --host when no
+            --tag is set. The current Host List Detection API says ipv6
+            cannot be combined with other target filters, so a findings
+            search that also has --tag matches the address locally instead.
+            Not checked against the 2019 collection.
+          x-qualys-confirmed: false
         ids:
           type: string
           description: Confirmed. Optional host id filter. The collection's examples use a range.

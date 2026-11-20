@@ -1,6 +1,6 @@
 use crate::{
-    banner, config, configure, conntest, docsview, gui, hosts, jsonout, kb, secrets, trend,
-    uninstall,
+    banner, config, configure, conntest, docsview, findings, gui, hosts, jsonout, kb, secrets,
+    trend, uninstall,
 };
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
@@ -21,7 +21,7 @@ struct Cli {
     /// Do not print the picture banner
     #[arg(long, global = true)]
     no_banner: bool,
-    /// No picture and no colour. On gui, exit and use kb or hosts instead
+    /// No picture and no colour. On gui, exit and use kb, hosts or findings instead
     #[arg(long, global = true)]
     plain: bool,
     /// One JSON document on stdout, or in --output. No banner or other text
@@ -46,6 +46,9 @@ enum Command {
     /// List hosts with a detection for QIDs or CVEs, or a severity trend by status
     #[command(after_long_help = HOSTS_EXAMPLES)]
     Hosts(HostsCmd),
+    /// List open patchable findings for a host or an asset tag
+    #[command(after_long_help = FINDINGS_EXAMPLES)]
+    Findings(FindingsCmd),
     /// Full-screen lookup by QID or CVE: details, affected hosts, CSV or JSON export
     #[command(after_long_help = GUI_EXAMPLES)]
     Gui(GuiCmd),
@@ -110,6 +113,10 @@ Examples:
   # List hosts with an open detection for that QID
   qualys hosts --qid 6600963
 
+  # Open patchable findings for one host, or for an asset tag
+  qualys findings --host 192.0.2.10
+  qualys findings --tag SDC
+
   # List hosts affected by a CVE (resolved to QIDs first)
   qualys hosts --cve CVE-2024-12345
 
@@ -129,7 +136,7 @@ Examples:
   # Text output with no picture
   qualys --no-banner kb --qid 6600963
 
-  # No picture and no colour. gui refuses this and names kb and hosts
+  # No picture and no colour. gui refuses this and names kb, hosts and findings
   qualys --plain hosts --qid 6600963
 
   # Help for any command, either form
@@ -272,10 +279,59 @@ One of --qid, --cve, --tag or --status (with no value) is required.
 --sev, --days and --trend work only in status mode.
 --json is the machine-readable form of a host list and of status mode.";
 
+const FINDINGS_EXAMPLES: &str = "\
+Examples:
+  # Open patchable findings on one host, by IP
+  qualys findings --host 192.0.2.10
+
+  # The same host by DNS name, short hostname or NetBIOS name
+  qualys findings --host host-a.example.invalid
+
+  # Every host with the asset tag SDC
+  qualys findings --tag SDC
+
+  # One host, and only if it has that tag
+  qualys findings --host host-a.example.invalid --tag SDC
+
+  # Several tags: repeated or comma separated. any is the default
+  qualys findings --tag Web,Database --tag Linux
+  qualys findings --tag Web --tag Database --tag-match all
+
+  # One JSON document on stdout. Keys follow the current parser and may change
+  qualys findings --host 192.0.2.10 --json
+
+  # Write that JSON to a file. -o implies --json
+  qualys findings --tag SDC -o findings.json
+
+  # Another profile, with the request URL on stderr (never the password)
+  qualys findings --profile eu --tag SDC --verbose
+
+Host List Detection is called with status New, Active, Re-Opened.
+A finding is listed only when the KnowledgeBase record for its QID has
+PATCHABLE 1. That request sends is_patchable=1, in batches of at most 100
+QIDs. An IPv4 address is sent as ips. An IPv6 address is sent as ipv6
+when no --tag is set, and matched locally when --tag is set, because the
+detection API rejects other target filters together with ipv6. A hostname
+is matched against DNS, DNS_DATA hostname, FQDN and NetBIOS after the
+detection list returns: Host List Detection has no hostname filter.
+Combine --host with --tag to narrow that list.
+
+This command lists findings. It does not deploy patches.
+Whether a fix needs a reboot is not in these APIs. Reboot information
+belongs to the Qualys Patch Management module, which this command does
+not call.
+
+One of --host or --tag is required. --tag-match needs --tag.
+--json is the machine-readable form.";
+
 const GUI_EXAMPLES: &str = "\
 Examples:
   # Open the screen. Type a QID, a CVE id, tag:Web, or tag:all:Web,Database
   qualys gui
+
+  # Inside the screen, findings:192.0.2.10 or findings:tag:SDC lists
+  # open patchable findings. findings:host-a.example.invalid tag:SDC
+  # combines a host and a tag. There is no reboot checkbox.
 
   # Use another profile
   qualys gui --profile eu
@@ -295,12 +351,17 @@ Examples:
   # The screen is not JSON; this exits with a JSON error on stderr
   qualys gui --json
 
-Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
-/ or S new search; E then C exports CSV, E then J exports JSON
-(qid-<QID>-hosts.csv or .json, never overwrites); C copies the
-selected IP on the host table, and every IP on the host detail screen,
-through the terminal (OSC 52); Q quits.
-Needs an interactive terminal of at least 80x24.";
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail or finding
+detail; ESC back; / or S new search; E then C exports CSV, E then J
+exports JSON (qid-<QID>-hosts.csv or .json, or findings-<host>.csv,
+never overwrites); C copies the selected IP on a host or findings
+table, and every IP on the host detail screen, through the terminal
+(OSC 52); Q quits. Needs an interactive terminal of at least 80x24.
+
+A findings search is findings:<host>, findings:tag:Name,
+findings:tag:all:A,B, or findings:<host> tag:Name. The table is
+host, QID, severity and title. Enter shows the description, CVEs
+and solution. Reboot state is not available here.";
 
 const UNINSTALL_EXAMPLES: &str = "\
 Examples:
@@ -471,6 +532,30 @@ fn run_remove(
             ExitCode::from(2)
         }
     }
+}
+
+#[derive(ClapArgs)]
+struct FindingsCmd {
+    /// One host: an IPv4 address, an IPv6 address, or a DNS or NetBIOS name
+    #[arg(long, value_name = "HOST")]
+    host: Option<String>,
+    /// Asset tag name (repeatable, comma separated). Alone, or with --host.
+    #[arg(long, value_name = "NAME[,NAME...]")]
+    tag: Vec<String>,
+    /// How several --tag names match a host: any (default) or all
+    #[arg(long, value_name = "any|all")]
+    tag_match: Option<String>,
+    /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
+    #[arg(long)]
+    limit: Option<u32>,
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// Print each request URL and form parameters (never credentials) and
+    /// the response status, content type and size to stderr. Parse errors
+    /// then include a short response snippet.
+    #[arg(long, short = 'v')]
+    verbose: bool,
 }
 
 #[derive(ClapArgs)]
@@ -716,6 +801,7 @@ pub fn main() -> ExitCode {
         Command::Configure(c) => c,
         Command::Kb(k) => return run_kb(k, json, output),
         Command::Hosts(h) => return run_hosts(h, json, output),
+        Command::Findings(f) => return run_findings(f, json, output),
         Command::Gui(g) => {
             // The picture is drawn inside the screen. gui checks the TTY.
             // --json, --plain, --no-banner and NO_COLOR still hide it, and
@@ -831,12 +917,12 @@ fn run_gui(g: GuiCmd, plain: bool, hide_banner: bool, json: bool) -> ExitCode {
     if json {
         return usage(
             true,
-            "qualys gui is interactive; use qualys kb or qualys hosts --json",
+            "qualys gui is interactive; use qualys kb, qualys hosts or qualys findings --json",
         );
     }
     if plain {
         eprintln!(
-            "error: --plain turns the picture and colours off; use qualys kb or qualys hosts for plain output"
+            "error: --plain turns the picture and colours off; use qualys kb, qualys hosts or qualys findings for plain output"
         );
         return ExitCode::FAILURE;
     }
@@ -885,6 +971,61 @@ fn hosts_mode(h: &HostsCmd) -> Result<bool, (clap::error::ErrorKind, String)> {
         )),
         (Some(None), false, _) => Ok(true),
         _ => Ok(false),
+    }
+}
+
+fn run_findings(f: FindingsCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
+    if f.tag_match.is_some() && f.tag.is_empty() {
+        return usage(json, "--tag-match needs at least one --tag");
+    }
+    if f.host.is_none() && f.tag.is_empty() {
+        return usage(
+            json,
+            "one of --host <HOST> or --tag <NAME[,NAME...]> is required",
+        );
+    }
+    if !f.tag.is_empty() {
+        if let Err(e) = hosts::parse_tag_names(&f.tag) {
+            return usage(json, &e);
+        }
+        if let Err(e) = hosts::parse_tag_match(f.tag_match.as_deref()) {
+            return usage(json, &e);
+        }
+    }
+    conntest::set_verbose(f.verbose);
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => return fail(json, &e),
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let fetch = |s: &config::Settings, u: &str, p: &str, form: &[(&str, &str)]| {
+        conntest::post_form_to(&s.url, conntest::DETECTION_PATH, s, u, p, form)
+    };
+    let mut ctx = kb::Ctx {
+        config_path,
+        env: &env,
+        store: &store,
+        fetch: &fetch,
+        out: &mut out,
+    };
+    let kb_fetch = |s: &config::Settings, u: &str, p: &str, form: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, form)
+    };
+    let args = findings::Args {
+        profile: f.profile,
+        host: f.host,
+        tags: f.tag,
+        tag_match: f.tag_match,
+        limit: f.limit,
+        verbose: f.verbose,
+        json,
+        output,
+    };
+    match findings::run(&args, &mut ctx, &kb_fetch) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(json, &e),
     }
 }
 
@@ -1052,6 +1193,7 @@ mod tests {
             CONFIGURE_EXAMPLES,
             KB_EXAMPLES,
             HOSTS_EXAMPLES,
+            FINDINGS_EXAMPLES,
             GUI_EXAMPLES,
             UNINSTALL_EXAMPLES,
             LOGOUT_EXAMPLES,
@@ -1082,5 +1224,25 @@ mod tests {
     #[test]
     fn clap_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn findings_has_no_reboot_switch() {
+        let mut cmd = Cli::command();
+        cmd.build();
+        let sub = cmd.find_subcommand("findings").expect("findings");
+        let names: Vec<String> = sub
+            .get_arguments()
+            .map(|a| a.get_id().as_str().to_string())
+            .collect();
+        assert!(!names.iter().any(|n| n.contains("reboot")), "{names:?}");
+        let help = {
+            let mut sub = sub.clone();
+            sub.build();
+            sub.render_long_help().to_string()
+        };
+        assert!(help.contains("Patch Management"));
+        assert!(help.contains("is_patchable"));
+        assert!(!help.contains("--no-reboot"));
     }
 }

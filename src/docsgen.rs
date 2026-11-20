@@ -66,6 +66,8 @@ fn render_reference() -> String {
     out.push_str(
         "| `qualys hosts --qid` or `--cve` or `--tag` `--json` | [hosts](schema/hosts.json) |\n",
     );
+    out.push_str("| `qualys findings --json` | [findings](schema/findings.json) |\n");
+    out.push_str("| GUI findings export (E then J) | [findings-export](schema/findings-export.json) (a JSON array of rows) |\n");
     out.push_str("| `qualys hosts --export json` and the GUI JSON export | [host-export](schema/host-export.json) (a JSON array of rows) |\n");
     out.push_str("| `qualys hosts --status --json` | [hosts-status](schema/hosts-status.json) |\n");
     out.push_str(

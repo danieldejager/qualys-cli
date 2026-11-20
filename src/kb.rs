@@ -198,8 +198,9 @@ pub fn parse(xml: &str) -> Result<Parsed, String> {
     Ok(Parsed::Vulns(vulns))
 }
 
-/// Very small HTML tag stripper and whitespace collapser for long text fields.
-fn plain(s: &str) -> String {
+/// HTML tags become spaces and whitespace is collapsed. Shared by `kb` and
+/// `findings`.
+pub fn plain_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_tag = false;
     for ch in s.chars() {
@@ -248,9 +249,9 @@ pub fn render(v: &Vuln) -> String {
             }
         }
     }
-    line(&mut s, "Diagnosis:", &plain(&v.diagnosis));
-    line(&mut s, "Consequence:", &plain(&v.consequence));
-    line(&mut s, "Solution:", &plain(&v.solution));
+    line(&mut s, "Diagnosis:", &plain_text(&v.diagnosis));
+    line(&mut s, "Consequence:", &plain_text(&v.consequence));
+    line(&mut s, "Solution:", &plain_text(&v.solution));
     s
 }
 

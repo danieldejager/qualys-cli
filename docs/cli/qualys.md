@@ -20,6 +20,8 @@ Stdout is empty. The schema is [error](schema/error.json).
 | --- | --- |
 | `qualys kb --json` | [kb](schema/kb.json) |
 | `qualys hosts --qid` or `--cve` or `--tag` `--json` | [hosts](schema/hosts.json) |
+| `qualys findings --json` | [findings](schema/findings.json) |
+| GUI findings export (E then J) | [findings-export](schema/findings-export.json) (a JSON array of rows) |
 | `qualys hosts --export json` and the GUI JSON export | [host-export](schema/host-export.json) (a JSON array of rows) |
 | `qualys hosts --status --json` | [hosts-status](schema/hosts-status.json) |
 | `qualys configure --show --json` | [configure-show](schema/configure-show.json) |
@@ -38,7 +40,7 @@ Terminal tool for Qualys
 | --- | --- |
 | `--banner` | Print the picture banner even after the first run |
 | `--no-banner` | Do not print the picture banner |
-| `--plain` | No picture and no colour. On gui, exit and use kb or hosts instead |
+| `--plain` | No picture and no colour. On gui, exit and use kb, hosts or findings instead |
 | `--json` | One JSON document on stdout, or in --output. No banner or other text on stdout. Errors on stderr are JSON objects |
 | `-o, --output <FILE>` | Write that JSON to a file instead of stdout. Implies --json |
 
@@ -53,6 +55,10 @@ Examples:
 
   # List hosts with an open detection for that QID
   qualys hosts --qid 6600963
+
+  # Open patchable findings for one host, or for an asset tag
+  qualys findings --host 192.0.2.10
+  qualys findings --tag SDC
 
   # List hosts affected by a CVE (resolved to QIDs first)
   qualys hosts --cve CVE-2024-12345
@@ -73,7 +79,7 @@ Examples:
   # Text output with no picture
   qualys --no-banner kb --qid 6600963
 
-  # No picture and no colour. gui refuses this and names kb and hosts
+  # No picture and no colour. gui refuses this and names kb, hosts and findings
   qualys --plain hosts --qid 6600963
 
   # Help for any command, either form
@@ -282,6 +288,69 @@ One of --qid, --cve, --tag or --status (with no value) is required.
 --sev, --days and --trend work only in status mode.
 --json is the machine-readable form of a host list and of status mode.
 
+## `qualys findings`
+
+List open patchable findings for a host or an asset tag
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--host <HOST>` | One host: an IPv4 address, an IPv6 address, or a DNS or NetBIOS name |
+| `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated). Alone, or with --host |
+| `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
+| `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `-v, --verbose` | Print each request URL and form parameters (never credentials) and the response status, content type and size to stderr. Parse errors then include a short response snippet |
+
+### Examples
+
+Examples:
+  # Open patchable findings on one host, by IP
+  qualys findings --host 192.0.2.10
+
+  # The same host by DNS name, short hostname or NetBIOS name
+  qualys findings --host host-a.example.invalid
+
+  # Every host with the asset tag SDC
+  qualys findings --tag SDC
+
+  # One host, and only if it has that tag
+  qualys findings --host host-a.example.invalid --tag SDC
+
+  # Several tags: repeated or comma separated. any is the default
+  qualys findings --tag Web,Database --tag Linux
+  qualys findings --tag Web --tag Database --tag-match all
+
+  # One JSON document on stdout. Keys follow the current parser and may change
+  qualys findings --host 192.0.2.10 --json
+
+  # Write that JSON to a file. -o implies --json
+  qualys findings --tag SDC -o findings.json
+
+  # Another profile, with the request URL on stderr (never the password)
+  qualys findings --profile eu --tag SDC --verbose
+
+Host List Detection is called with status New, Active, Re-Opened.
+A finding is listed only when the KnowledgeBase record for its QID has
+PATCHABLE 1. That request sends is_patchable=1, in batches of at most 100
+QIDs. An IPv4 address is sent as ips. An IPv6 address is sent as ipv6
+when no --tag is set, and matched locally when --tag is set, because the
+detection API rejects other target filters together with ipv6. A hostname
+is matched against DNS, DNS_DATA hostname, FQDN and NetBIOS after the
+detection list returns: Host List Detection has no hostname filter.
+Combine --host with --tag to narrow that list.
+
+This command lists findings. It does not deploy patches.
+Whether a fix needs a reboot is not in these APIs. Reboot information
+belongs to the Qualys Patch Management module, which this command does
+not call.
+
+One of --host or --tag is required. --tag-match needs --tag.
+--json is the machine-readable form.
+
 ## `qualys gui`
 
 Full-screen lookup by QID or CVE: details, affected hosts, CSV or JSON export
@@ -299,6 +368,10 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 Examples:
   # Open the screen. Type a QID, a CVE id, tag:Web, or tag:all:Web,Database
   qualys gui
+
+  # Inside the screen, findings:192.0.2.10 or findings:tag:SDC lists
+  # open patchable findings. findings:host-a.example.invalid tag:SDC
+  # combines a host and a tag. There is no reboot checkbox.
 
   # Use another profile
   qualys gui --profile eu
@@ -318,12 +391,17 @@ Examples:
   # The screen is not JSON; this exits with a JSON error on stderr
   qualys gui --json
 
-Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back;
-/ or S new search; E then C exports CSV, E then J exports JSON
-(qid-<QID>-hosts.csv or .json, never overwrites); C copies the
-selected IP on the host table, and every IP on the host detail screen,
-through the terminal (OSC 52); Q quits.
-Needs an interactive terminal of at least 80x24.
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail or finding
+detail; ESC back; / or S new search; E then C exports CSV, E then J
+exports JSON (qid-<QID>-hosts.csv or .json, or findings-<host>.csv,
+never overwrites); C copies the selected IP on a host or findings
+table, and every IP on the host detail screen, through the terminal
+(OSC 52); Q quits. Needs an interactive terminal of at least 80x24.
+
+A findings search is findings:<host>, findings:tag:Name,
+findings:tag:all:A,B, or findings:<host> tag:Name. The table is
+host, QID, severity and title. Enter shows the description, CVEs
+and solution. Reboot state is not available here.
 
 ## `qualys uninstall`
 
