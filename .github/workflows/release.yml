@@ -200,7 +200,9 @@ jobs:
           cat > notes.md << EOF
           ${tag}.
 
-          Lookup QIDs and CVEs, list hosts, and follow severity trends. Search hosts by asset tag with --tag and --tag-match any or all. JSON output and -o write a file. The full-screen lookup is qualys gui. qualys docs api and qualys swagger show open the offline Swagger page. qualys docs cli opens the command reference (docs/cli/qualys.md). The page source is docs/api/index.html.
+          New: qualys findings lists open vulnerabilities for which the KnowledgeBase says a fix is available. Pass a host with --host (an IP address or a hostname) or an asset tag with --tag and --tag-match any or all. Each row is the host, the QID, the title, the severity, the CVEs and the solution. --json and -o write that document. In qualys gui, findings:host and findings:tag:Name show the same list. The command uses Host List Detection and the KnowledgeBase only. It does not require the Patch Management module, and it does not deploy patches.
+
+          Also: look up QIDs and CVEs, list hosts, and follow severity trends. Search hosts by asset tag. JSON output and -o write a file. The full-screen lookup is qualys gui. qualys docs api and qualys swagger show open the offline Swagger page. qualys docs cli opens the command reference (docs/cli/qualys.md). The page source is docs/api/index.html.
 
           Install:
           - Linux x86_64: unpack qualys-${tag}-linux-x86_64.tar.gz. The qualys binary links libdbus for Secret Service.

@@ -71,7 +71,7 @@ impl Theme {
     }
 }
 
-/// "v1.0" from crate version 1.0.1 (major.minor).
+/// "v1.1" from crate version 1.1.0 (major.minor).
 pub fn short_version() -> String {
     let v = env!("CARGO_PKG_VERSION");
     let mut it = v.split('.');
@@ -998,7 +998,7 @@ pub mod tests {
         let mut parts = v.split('.');
         let expect = format!("v{}.{}", parts.next().unwrap(), parts.next().unwrap());
         assert_eq!(short_version(), expect);
-        assert_eq!(short_version(), "v1.0");
+        assert_eq!(short_version(), "v1.1");
     }
 
     #[test]
