@@ -7,6 +7,7 @@ mod configure;
 mod conntest;
 pub mod docsgen;
 mod docsview;
+mod findings;
 mod gui;
 mod hosts;
 mod jsonout;

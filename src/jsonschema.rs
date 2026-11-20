@@ -190,6 +190,79 @@ pub struct UncheckedDoc {
     pub error: String,
 }
 
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FindingCveDoc {
+    pub id: String,
+    pub url: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FindingItemDoc {
+    pub qid: String,
+    pub title: String,
+    pub description: String,
+    pub severity: String,
+    pub severity_label: String,
+    pub status: String,
+    pub cves: Vec<FindingCveDoc>,
+    pub solution: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FindingHostDoc {
+    pub id: String,
+    pub ip: String,
+    pub dns: String,
+    pub netbios: String,
+    pub hostname: String,
+    pub fqdn: String,
+    pub name: String,
+    pub os: String,
+    pub findings: Vec<FindingItemDoc>,
+}
+
+/// `qualys findings --json`.
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FindingsDoc {
+    pub host: Option<String>,
+    pub tags: Vec<String>,
+    pub tag_match: Option<String>,
+    pub status: String,
+    pub truncated: Option<String>,
+    pub note: Option<String>,
+    pub hosts: Vec<FindingHostDoc>,
+}
+
+/// One row of the GUI findings export (`findings-*.json`).
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FindingsExportRow {
+    #[serde(rename = "HOST")]
+    pub host: String,
+    #[serde(rename = "IP")]
+    pub ip: String,
+    #[serde(rename = "HOST_ID")]
+    pub host_id: String,
+    #[serde(rename = "QID")]
+    pub qid: String,
+    #[serde(rename = "TITLE")]
+    pub title: String,
+    #[serde(rename = "DESCRIPTION")]
+    pub description: String,
+    #[serde(rename = "SEVERITY")]
+    pub severity: String,
+    #[serde(rename = "STATUS")]
+    pub status: String,
+    #[serde(rename = "CVES")]
+    pub cves: String,
+    #[serde(rename = "SOLUTION")]
+    pub solution: String,
+}
+
 /// `qualys uninstall --json` and `qualys logout --json`.
 #[derive(Serialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -214,6 +287,8 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
         ("kb", schema::<KbDoc>()),
         ("hosts", schema::<HostsDoc>()),
         ("host-export", schema::<HostExportRow>()),
+        ("findings", schema::<FindingsDoc>()),
+        ("findings-export", schema::<FindingsExportRow>()),
         ("configure-show", schema::<ShowDoc>()),
         ("hosts-status", schema::<TrendDoc>()),
         ("uninstall", schema::<RemoveDoc>()),

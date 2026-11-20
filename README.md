@@ -4,7 +4,7 @@ A terminal tool for looking up a Qualys QID, showing its CVEs and the affected h
 
 ## Status
 
-Version 1.0.1. `qualys --version` prints the version from Cargo.toml. `qualys configure`, `qualys kb`, `qualys hosts` (QID, CVE, asset tag and `--status`) and `qualys gui` are implemented. The command reference is `docs/cli/qualys.md`. The Qualys calls this program makes are described in `docs/api/qualys-api.yaml`, with an offline page at `docs/api/index.html`. `qualys docs api` (or `qualys swagger show`) writes that page from the binary and opens it. `qualys docs cli` does the same for the command reference. `--path-only` prints the HTML path and does not open a browser. A picture banner from `docs/design/` is printed on a terminal on the first run only. Later runs hide it. `--banner` shows it again. `--no-banner`, `--plain`, `--json` and `NO_COLOR` still hide it, and those runs do not count as the first run. The flag is an empty file named `first_run_done` in the config directory.
+Version 1.0.1. `qualys --version` prints the version from Cargo.toml. `qualys configure`, `qualys kb`, `qualys hosts` (QID, CVE, asset tag and `--status`), `qualys findings` (open patchable findings for a host or asset tag) and `qualys gui` are implemented. The command reference is `docs/cli/qualys.md`. The Qualys calls this program makes are described in `docs/api/qualys-api.yaml`, with an offline page at `docs/api/index.html`. `qualys docs api` (or `qualys swagger show`) writes that page from the binary and opens it. `qualys docs cli` does the same for the command reference. `--path-only` prints the HTML path and does not open a browser. A picture banner from `docs/design/` is printed on a terminal on the first run only. Later runs hide it. `--banner` shows it again. `--no-banner`, `--plain`, `--json` and `NO_COLOR` still hide it, and those runs do not count as the first run. The flag is an empty file named `first_run_done` in the config directory.
 
 ## Design decisions so far
 
@@ -52,7 +52,7 @@ Data and help go to stdout. Errors go to stderr and start with `error:`.
 
 `--json` works on every command. Stdout is one JSON document and nothing else (no banner). `--output FILE` or `-o FILE` writes that document to a file and leaves stdout empty; it implies `--json`. Errors go to stderr. With `--json` they are objects `{"error":"..."}`. `--json` cannot be combined with `--raw`. `qualys gui --json` exits with that error object because the screen is interactive.
 
-`qualys kb --json`, `qualys hosts --qid` or `--cve` or `--status --json`, `qualys configure --show --json`, and `qualys uninstall` or `logout --json` are the documents. Uninstall and logout report a status object (`command`, `outcome`, `dry_run`, what was found and removed). `qualys hosts --export csv` or `--export json` also writes the host table to a new file (`qid-<QID>-hosts.csv` or `.json`). In the screen, E then C exports CSV and E then J exports JSON.
+`qualys kb --json`, `qualys hosts --qid` or `--cve` or `--status --json`, `qualys findings --json`, `qualys configure --show --json`, and `qualys uninstall` or `logout --json` are the documents. Uninstall and logout report a status object (`command`, `outcome`, `dry_run`, what was found and removed). `qualys hosts --export csv` or `--export json` also writes the host table to a new file (`qid-<QID>-hosts.csv` or `.json`). In the screen, E then C exports CSV and E then J exports JSON.
 
 The keys are the fields the parsers read today (`qid`, `title`, `severity`, `vuln_type`, `cves`, host `ip` / `dns` / `detections`, and the status-trend figures). `severity_label` is the Qualys name for levels 1 to 5: Minimal, Medium, Serious, Critical, Urgent. `configure --show --json` sets `credential_stored` to `stored` or `not stored` and never includes the secret. These keys may change after the API collection is checked against the parsers.
 
@@ -244,6 +244,40 @@ qualys hosts --status --verbose
 
 One Host List Detection query uses `severities`, `status=New,Active,Re-Opened,Fixed`, `show_reopened_info=1`, `show_results=0` and `output_format=XML`, with the same paging caps as `qualys hosts`. Per detection it reads `FIRST_FOUND_DATETIME`, `LAST_FOUND_DATETIME`, `LAST_FIXED_DATETIME`, `LAST_REOPENED_DATETIME`, `STATUS`, `QID` and `SEVERITY`. A detection without `SEVERITY` is filled from the Knowledge Base, once per QID. Weekly values are a reconstruction from those datetimes, not a stored history. The computation is covered by tests on `src/testdata/hosts_trend_synthetic.xml` (invented values only).
 
+## Open patchable findings: `qualys findings`
+
+```
+qualys findings --host 192.0.2.10
+qualys findings --host host-a.example.invalid
+qualys findings --tag SDC
+qualys findings --host host-a.example.invalid --tag SDC
+qualys findings --tag Web,Database --tag-match all
+qualys findings --host 192.0.2.10 --json
+qualys findings --tag SDC -o findings.json
+```
+
+Lists open vulnerability findings for which the KnowledgeBase says a fix is available. It does not deploy patches, and it does not call the Qualys Patch Management module. One of `--host` or `--tag` is required. They can be combined.
+
+Open means the Host List Detection status is New, Active or Re-Opened. Patchable means the KnowledgeBase `PATCHABLE` flag for that QID is 1. The KnowledgeBase request also sends `is_patchable=1`.
+
+```
+POST {url}/api/2.0/fo/asset/host/vm/detection/
+
+action=list&status=New,Active,Re-Opened&output_format=XML&truncation_limit=<limit>[&ips=<ipv4>][&ipv6=<ipv6>][&use_tags=1&tag_set_by=name&tag_include_selector=any|all&tag_set_include=<tags>]
+```
+
+```
+POST {url}/api/2.0/fo/knowledge_base/vuln/
+
+action=list&details=All&ids=<QIDs>&is_patchable=1
+```
+
+QIDs from the detections are looked up in batches of at most 100. A row is kept only when that QID comes back with `PATCHABLE` 1. The text layout is per host, then QID, title, severity, status, CVEs, description (the KnowledgeBase diagnosis) and solution. Severity is the KnowledgeBase severity, or the detection severity when that field is blank. `--json` and `-o` write one document through the shared JSON writer, with the password scrubbed.
+
+`--host` is one IPv4 address (sent as `ips`), one IPv6 address, or one DNS or NetBIOS name. An IPv6 address is sent as `ipv6` only when `--tag` is absent, because that API rejects other target filters together with `ipv6`; with a tag, the address is matched on the hosts the tag returns. A hostname is not a detection parameter. It is matched, ignoring case, against DNS, `DNS_DATA/HOSTNAME`, `DNS_DATA/FQDN` and NetBIOS. A name with no dot also matches the first label of a longer DNS name (`host-a` matches `host-a.example.invalid`). Combine `--host` with `--tag` so a hostname search does not page the whole subscription. The same page and host caps as `qualys hosts` apply.
+
+Neither API exposes whether a fix needs a reboot. This command does not guess that from the solution text, and it has no reboot filter.
+
 ## Full-screen lookup: `qualys gui`
 
 ```
@@ -252,7 +286,7 @@ qualys gui --profile eu
 NO_COLOR=1 qualys gui          # same layout, no colours
 ```
 
-Type a QID, a CVE id (CVE-YYYY-NNNN), or an asset tag and press Enter. A tag search is `tag:Web`, `tag:Web,Database` (any of those tags) or `tag:all:Web,Database` (every tag). A QID shows its title, severity, CVEs and an AFFECTED HOSTS table (IP, hostname, OS, last detected in UTC). A CVE lists the QIDs that reference it; pick one with Enter (a single match opens straight away). A tag search lists the hosts and their detections, and E then C or J exports that table.
+Type a QID, a CVE id (CVE-YYYY-NNNN), an asset tag, or a findings search and press Enter. A tag search is `tag:Web`, `tag:Web,Database` (any of those tags) or `tag:all:Web,Database` (every tag). A findings search is `findings:192.0.2.10`, `findings:host-a.example.invalid`, `findings:tag:SDC` or `findings:host-a.example.invalid tag:SDC`. It lists open patchable findings as host, QID and title; Enter shows severity, CVEs, description and solution. There is no reboot checkbox. A QID shows its title, severity, CVEs and an AFFECTED HOSTS table (IP, hostname, OS, last detected in UTC). A CVE lists the QIDs that reference it; pick one with Enter (a single match opens straight away). A tag search lists the hosts and their detections, and E then C or J exports that table. The findings list exports the same way, as `findings-<host-or-tag>.csv` or `.json`.
 
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel a lookup); `/` or S new search; E export; C copies the selected IP on the host table and every IP on the host detail screen (OSC 52, through the terminal); Q quits from any screen (Ctrl+C too).
 

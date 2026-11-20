@@ -30,6 +30,7 @@ const SUBCOMMANDS: &[&str] = &[
     "configure",
     "kb",
     "hosts",
+    "findings",
     "gui",
     "uninstall",
     "logout",
@@ -63,6 +64,58 @@ fn every_subcommand_help_form() {
         assert_full_help(&[c, "--help"]);
         assert_full_help(&["help", c]);
     }
+}
+
+#[test]
+fn findings_help_lists_patchable_findings_and_not_reboot() {
+    for form in [
+        &["findings", "help"][..],
+        &["findings", "--help"],
+        &["help", "findings"],
+    ] {
+        let o = qualys(form);
+        assert!(o.status.success(), "{form:?}");
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(out.contains("--host <HOST>"), "{form:?}\n{out}");
+        assert!(out.contains("--tag <NAME[,NAME...]>"), "{form:?}");
+        assert!(
+            out.contains("qualys findings --host 192.0.2.10\n"),
+            "{form:?}"
+        );
+        assert!(out.contains("qualys findings --tag SDC\n"), "{form:?}");
+        assert!(out.contains("is_patchable"), "{form:?}");
+        assert!(out.contains("PATCHABLE"), "{form:?}");
+        assert!(out.contains("Patch Management"), "{form:?}");
+        assert!(out.contains("reboot"), "{form:?}");
+        assert!(!out.contains("--no-reboot"), "{form:?}");
+        assert!(!out.contains("No-Reboot"), "{form:?}");
+    }
+    let missing = qualys(&["findings", "--json"]);
+    assert_eq!(missing.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&missing.stderr);
+    let v: serde_json::Value = serde_json::from_str(err.trim()).expect(&err);
+    assert!(
+        v["error"].as_str().unwrap_or("").contains("--host"),
+        "{err}"
+    );
+}
+
+#[test]
+fn findings_invalid_host_fails_before_any_network() {
+    let o = Command::new(env!("CARGO_BIN_EXE_qualys"))
+        .args(["findings", "--host", "bad host"])
+        .env("QUALYS_PASSWORD", "unused")
+        .env("QUALYS_URL", "https://192.0.2.1")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("invalid host"), "{err}");
+    assert!(
+        o.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
 }
 
 #[test]
@@ -220,6 +273,7 @@ fn plain_gui_exits_1_and_names_the_text_commands() {
     assert!(err.starts_with("error:"), "{err}");
     assert!(err.contains("qualys kb"), "{err}");
     assert!(err.contains("qualys hosts"), "{err}");
+    assert!(err.contains("qualys findings"), "{err}");
     assert!(o.stdout.is_empty());
 }
 

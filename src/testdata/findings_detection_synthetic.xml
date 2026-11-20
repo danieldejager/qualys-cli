@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  SYNTHETIC FIXTURE. Not a real Qualys response and not customer data.
+  Invented values only (RFC 5737 addresses, .invalid names).
+  Element names follow the Host List Detection parser and are UNCONFIRMED
+  against a customer body. DNS_DATA is included so a short hostname can be
+  matched; the real API returns that block without a special filter.
+-->
+<HOST_LIST_VM_DETECTION_OUTPUT>
+  <RESPONSE>
+    <HOST_LIST>
+      <HOST>
+        <ID>1001</ID>
+        <IP>192.0.2.10</IP>
+        <OS><![CDATA[Synthetic OS 1.0]]></OS>
+        <DNS><![CDATA[host-a.example.invalid]]></DNS>
+        <DNS_DATA>
+          <HOSTNAME><![CDATA[host-a]]></HOSTNAME>
+          <DOMAIN><![CDATA[example.invalid]]></DOMAIN>
+          <FQDN><![CDATA[host-a.example.invalid]]></FQDN>
+        </DNS_DATA>
+        <NETBIOS><![CDATA[HOSTA]]></NETBIOS>
+        <DETECTION_LIST>
+          <DETECTION>
+            <QID>900001</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <STATUS>Active</STATUS>
+          </DETECTION>
+          <DETECTION>
+            <QID>900002</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>2</SEVERITY>
+            <STATUS>New</STATUS>
+          </DETECTION>
+          <DETECTION>
+            <QID>900003</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>5</SEVERITY>
+            <STATUS>Fixed</STATUS>
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+      <HOST>
+        <ID>1002</ID>
+        <IP>192.0.2.11</IP>
+        <DNS><![CDATA[other.example.invalid]]></DNS>
+        <DETECTION_LIST>
+          <DETECTION>
+            <QID>900099</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>3</SEVERITY>
+            <STATUS>Active</STATUS>
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+    </HOST_LIST>
+  </RESPONSE>
+</HOST_LIST_VM_DETECTION_OUTPUT>

@@ -7,8 +7,8 @@ use crate::hosts::Host;
 use crate::kb::Vuln;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-/// Longest search input. A tag list needs more room than a CVE id.
-pub const MAX_INPUT: usize = 64;
+/// Longest search input. A findings search is a host plus an optional tag list.
+pub const MAX_INPUT: usize = 128;
 
 /// A validated search.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,15 +21,28 @@ pub enum Query {
         names: Vec<String>,
         match_mode: String,
     },
+    /// Open patchable findings for a host, a tag, or both.
+    /// `match_mode` is `any` or `all` when `tags` is non-empty.
+    Findings {
+        host: Option<String>,
+        tags: Vec<String>,
+        match_mode: String,
+    },
 }
 
 /// Parse search input: digits are a QID, CVE-YYYY-NNNN (4 or more digits
-/// in the last part, any case) is a CVE id, and `tag:Name` or
-/// `tag:all:Name,Other` is an asset-tag search. Anything else is an error.
+/// in the last part, any case) is a CVE id, `tag:Name` or
+/// `tag:all:Name,Other` is an asset-tag search, and `findings:` lists open
+/// patchable findings for a host and/or a tag. Anything else is an error.
 pub fn parse_query(input: &str) -> Result<Query, String> {
     let s = input.trim();
     if s.is_empty() {
-        return Err("type a QID (digits), a CVE id (CVE-YYYY-NNNN), or tag:Name".into());
+        return Err(
+            "type a QID (digits), a CVE id (CVE-YYYY-NNNN), tag:Name, or findings:host".into(),
+        );
+    }
+    if let Some(rest) = strip_prefix_ignore_case(s, "findings:") {
+        return parse_findings(rest);
     }
     if let Some(rest) = strip_prefix_ignore_case(s, "tag:") {
         let (mode, names_src) = if let Some(r) = strip_prefix_ignore_case(rest, "all:") {
@@ -56,7 +69,58 @@ pub fn parse_query(input: &str) -> Result<Query, String> {
         return Ok(Query::Qid(n));
     }
     crate::kb::parse_cve(s).map(Query::Cve).map_err(|_| {
-        format!("invalid search '{s}': use a QID (digits), a CVE id (CVE-YYYY-NNNN), or tag:Name")
+        format!(
+            "invalid search '{s}': use a QID (digits), a CVE id (CVE-YYYY-NNNN), tag:Name, or findings:host"
+        )
+    })
+}
+
+/// `findings:` body: one host, `tag:Name` / `tag:all:A,B`, or both.
+fn parse_findings(rest: &str) -> Result<Query, String> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err(
+            "findings: needs a host, tag:Name, or both (findings:192.0.2.10 or findings:tag:SDC)"
+                .into(),
+        );
+    }
+    let mut host: Option<String> = None;
+    let mut tags: Option<(String, Vec<String>)> = None;
+    for part in rest.split_whitespace() {
+        if let Some(tag_rest) = strip_prefix_ignore_case(part, "tag:") {
+            if tags.is_some() {
+                return Err("only one tag: list in a findings search".into());
+            }
+            let (mode, names_src) = if let Some(r) = strip_prefix_ignore_case(tag_rest, "all:") {
+                ("all", r)
+            } else if let Some(r) = strip_prefix_ignore_case(tag_rest, "any:") {
+                ("any", r)
+            } else {
+                ("any", tag_rest)
+            };
+            let names = crate::hosts::parse_tag_names(&[names_src.to_string()])
+                .map_err(|e| format!("invalid findings tag: {e}"))?;
+            tags = Some((mode.to_string(), names));
+        } else if host.is_some() {
+            return Err(format!(
+                "invalid findings search '{rest}': one host, then an optional tag:Name"
+            ));
+        } else {
+            crate::findings::parse_host(part)?;
+            host = Some(part.to_string());
+        }
+    }
+    if host.is_none() && tags.is_none() {
+        return Err(
+            "findings: needs a host, tag:Name, or both (findings:192.0.2.10 or findings:tag:SDC)"
+                .into(),
+        );
+    }
+    let (match_mode, names) = tags.unwrap_or_else(|| ("any".into(), Vec::new()));
+    Ok(Query::Findings {
+        host,
+        tags: names,
+        match_mode,
     })
 }
 
@@ -72,14 +136,20 @@ fn strip_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 /// part of a QID, CVE id, or `tag:` search. Tag names keep their case.
 pub fn search_char(input: &str, c: char) -> Option<char> {
     let low = input.to_ascii_lowercase();
+    if low.starts_with("findings:") {
+        return (c.is_ascii_alphanumeric() || " ,._+-/():".contains(c)).then_some(c);
+    }
     if low.starts_with("tag:") {
         return (c.is_ascii_alphanumeric() || " ,._+-/()".contains(c)).then_some(c);
     }
-    if low == "tag" && c == ':' {
+    if matches!(low.as_str(), "tag" | "findings") && c == ':' {
         return Some(':');
     }
     let next = format!("{low}{}", c.to_ascii_lowercase());
-    if "tag".starts_with(&next) && !c.is_ascii_digit() {
+    if !c.is_ascii_digit() && "findings".starts_with(&next) {
+        return Some(c.to_ascii_uppercase());
+    }
+    if !c.is_ascii_digit() && "tag".starts_with(&next) {
         return Some(c.to_ascii_uppercase());
     }
     if c.is_ascii_digit() || "CVE-".contains(c.to_ascii_uppercase()) {
@@ -94,6 +164,8 @@ pub enum Screen {
     Pick,
     Detail,
     HostDetail,
+    Findings,
+    FindingDetail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +212,15 @@ pub enum Loaded {
         hosts: Vec<Host>,
         truncated: Option<String>,
     },
+    /// Open patchable findings, one row per host and QID.
+    Findings {
+        host: Option<String>,
+        tags: Vec<String>,
+        match_mode: String,
+        rows: Vec<crate::findings::FlatRow>,
+        truncated: Option<String>,
+        note: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -162,6 +243,13 @@ pub struct App {
     pub tags: Vec<String>,
     /// `any` or `all` when `tags` is non-empty.
     pub tag_match: String,
+    /// Open patchable findings. `findings_view` stays set so ESC from a new
+    /// search returns here, including when the list is empty.
+    pub findings_view: bool,
+    pub finding_rows: Vec<crate::findings::FlatRow>,
+    pub findings_host: Option<String>,
+    pub findings_tags: Vec<String>,
+    pub findings_match: String,
     /// Rows visible in the current list, set by the renderer (PageUp/Down).
     pub page_rows: usize,
     /// E was pressed; the next key picks CSV or JSON.
@@ -174,7 +262,7 @@ impl Default for App {
     }
 }
 
-pub const SEARCH_HINT: &str = "Type a QID, CVE id, or tag:Name and press ENTER";
+pub const SEARCH_HINT: &str = "Type a QID, CVE id, tag:Name, or findings:host and press ENTER";
 
 impl App {
     pub fn new() -> Self {
@@ -194,6 +282,11 @@ impl App {
             sel: 0,
             tags: Vec::new(),
             tag_match: String::new(),
+            findings_view: false,
+            finding_rows: Vec::new(),
+            findings_host: None,
+            findings_tags: Vec::new(),
+            findings_match: String::new(),
             page_rows: 8,
             choosing_export: false,
         }
@@ -207,7 +300,7 @@ impl App {
         self.info(format!("Copied {n} IP(s)"));
     }
 
-    fn info(&mut self, m: impl Into<String>) {
+    pub(crate) fn info(&mut self, m: impl Into<String>) {
         self.status = m.into();
         self.status_kind = StatusKind::Info;
     }
@@ -230,6 +323,18 @@ impl App {
                     names.join(", ")
                 )
             }
+            Query::Findings { host, tags, .. } => match (host, tags.is_empty()) {
+                (Some(h), true) => format!("Loading open patchable findings for {h}..."),
+                (None, false) => format!(
+                    "Loading open patchable findings for tag {}...",
+                    tags.join(", ")
+                ),
+                (Some(h), false) => format!(
+                    "Loading open patchable findings for {h} (tag {})...",
+                    tags.join(", ")
+                ),
+                (None, true) => "Loading open patchable findings...".into(),
+            },
         };
         self.status = what;
         self.status_kind = StatusKind::Loading;
@@ -265,6 +370,8 @@ impl App {
             Screen::Pick => self.key_pick(k.code),
             Screen::Detail => self.key_detail(k.code),
             Screen::HostDetail => self.key_host(k.code),
+            Screen::Findings => self.key_findings(k.code),
+            Screen::FindingDetail => self.key_finding(k.code),
         }
     }
 
@@ -292,6 +399,9 @@ impl App {
                     self.info("Cancelled");
                 } else if self.vuln.is_some() {
                     self.screen = Screen::Detail;
+                    self.info("");
+                } else if self.findings_view {
+                    self.screen = Screen::Findings;
                     self.info("");
                 } else {
                     self.input.clear();
@@ -454,6 +564,63 @@ impl App {
         }
     }
 
+    fn copy_finding(&mut self) -> Action {
+        match self.finding_rows.get(self.sel).map(|r| r.host_ip.clone()) {
+            Some(ip) if !ip.is_empty() => Action::Copy(ip),
+            _ => {
+                self.error("No IP to copy");
+                Action::None
+            }
+        }
+    }
+
+    fn key_findings(&mut self, code: KeyCode) -> Action {
+        let n = self.finding_rows.len();
+        match code {
+            KeyCode::Enter => {
+                if n > 0 {
+                    self.screen = Screen::FindingDetail;
+                    self.info("");
+                }
+                Action::None
+            }
+            KeyCode::Esc => {
+                self.new_search();
+                Action::None
+            }
+            KeyCode::Char('/') | KeyCode::Char('s') | KeyCode::Char('S') => {
+                self.new_search();
+                Action::None
+            }
+            KeyCode::Char('e') | KeyCode::Char('E') => self.begin_export(n),
+            KeyCode::Char('c') | KeyCode::Char('C') => self.copy_finding(),
+            c => {
+                self.sel = move_sel(self.sel, n, self.page_rows, c);
+                Action::None
+            }
+        }
+    }
+
+    fn key_finding(&mut self, code: KeyCode) -> Action {
+        match code {
+            KeyCode::Esc => {
+                self.screen = Screen::Findings;
+                self.info("");
+                Action::None
+            }
+            KeyCode::Char('/') | KeyCode::Char('s') | KeyCode::Char('S') => {
+                self.new_search();
+                Action::None
+            }
+            KeyCode::Char('e') | KeyCode::Char('E') => self.begin_export(self.finding_rows.len()),
+            KeyCode::Char('c') | KeyCode::Char('C') => self.copy_finding(),
+            c => {
+                self.sel = move_sel(self.sel, self.finding_rows.len(), self.page_rows, c);
+                Action::None
+            }
+        }
+    }
+
     /// Apply a finished request. Replies for a request that is no longer
     /// pending (cancelled or superseded) are ignored. May return a follow-up
     /// fetch (a CVE with exactly one QID goes straight to that QID).
@@ -506,6 +673,8 @@ impl App {
                 };
                 self.tags.clear();
                 self.tag_match.clear();
+                self.findings_view = false;
+                self.finding_rows.clear();
                 self.vuln = Some(*vuln);
                 self.hosts = hosts;
                 self.truncated = truncated;
@@ -523,6 +692,8 @@ impl App {
                 self.vuln = None;
                 self.cve = None;
                 self.picks.clear();
+                self.findings_view = false;
+                self.finding_rows.clear();
                 self.tags = names.clone();
                 self.tag_match = match_mode.clone();
                 let msg = match (&truncated, hosts.len()) {
@@ -534,6 +705,47 @@ impl App {
                 self.truncated = truncated;
                 self.sel = 0;
                 self.screen = Screen::Detail;
+                self.info(msg);
+                Action::None
+            }
+            Ok(Loaded::Findings {
+                host,
+                tags,
+                match_mode,
+                rows,
+                truncated,
+                note,
+            }) => {
+                self.vuln = None;
+                self.cve = None;
+                self.picks.clear();
+                self.hosts.clear();
+                self.tags.clear();
+                self.tag_match.clear();
+                self.findings_view = true;
+                self.findings_host = host;
+                self.findings_tags = tags;
+                self.findings_match = match_mode;
+                let n = rows.len();
+                let hosts_n = rows
+                    .iter()
+                    .map(|r| r.host_id.as_str())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
+                let msg = if n == 0 {
+                    note.unwrap_or_else(|| "No open patchable findings".into())
+                } else {
+                    match &truncated {
+                        Some(t) => format!(
+                            "{n} open patchable finding(s) on {hosts_n} host(s), TRUNCATED: {t}"
+                        ),
+                        None => format!("{n} open patchable finding(s) on {hosts_n} host(s)"),
+                    }
+                };
+                self.finding_rows = rows;
+                self.truncated = truncated;
+                self.sel = 0;
+                self.screen = Screen::Findings;
                 self.info(msg);
                 Action::None
             }
@@ -650,6 +862,94 @@ mod tests {
         let mut a = App::new();
         typ(&mut a, "tag:Web");
         assert_eq!(a.input, "TAG:Web");
+        assert_eq!(
+            parse_query("findings:192.0.2.10"),
+            Ok(Query::Findings {
+                host: Some("192.0.2.10".into()),
+                tags: vec![],
+                match_mode: "any".into(),
+            })
+        );
+        assert_eq!(
+            parse_query("FINDINGS:host-a.example.invalid tag:all:SDC,Web"),
+            Ok(Query::Findings {
+                host: Some("host-a.example.invalid".into()),
+                tags: vec!["SDC".into(), "Web".into()],
+                match_mode: "all".into(),
+            })
+        );
+        assert_eq!(
+            parse_query("findings:tag:SDC"),
+            Ok(Query::Findings {
+                host: None,
+                tags: vec!["SDC".into()],
+                match_mode: "any".into(),
+            })
+        );
+        assert!(parse_query("findings:").is_err());
+        assert!(parse_query("findings:bad host").is_err());
+        let mut b = App::new();
+        typ(&mut b, "findings:192.0.2.10");
+        assert_eq!(b.input, "FINDINGS:192.0.2.10");
+    }
+
+    #[test]
+    fn findings_search_opens_a_navigable_list() {
+        let mut a = App::new();
+        typ(&mut a, "findings:tag:SDC");
+        let Action::Fetch { id, query } = a.on_key(key(KeyCode::Enter)) else {
+            panic!("enter should fetch");
+        };
+        assert_eq!(
+            query,
+            Query::Findings {
+                host: None,
+                tags: vec!["SDC".into()],
+                match_mode: "any".into(),
+            }
+        );
+        let row = |ip: &str, qid: &str| crate::findings::FlatRow {
+            host_name: format!("h-{ip}"),
+            host_ip: ip.into(),
+            host_id: ip.into(),
+            finding: crate::findings::Finding {
+                qid: qid.into(),
+                title: "Synthetic title".into(),
+                description: "Synthetic description".into(),
+                severity: "4".into(),
+                status: "Active".into(),
+                cves: vec![],
+                solution: "Apply the package.".into(),
+            },
+        };
+        a.on_loaded(
+            id,
+            Ok(Loaded::Findings {
+                host: None,
+                tags: vec!["SDC".into()],
+                match_mode: "any".into(),
+                rows: vec![row("192.0.2.10", "900001"), row("192.0.2.11", "900002")],
+                truncated: None,
+                note: None,
+            }),
+        );
+        assert_eq!(a.screen, Screen::Findings);
+        assert!(a.status.contains("2 open patchable"));
+        a.page_rows = 8;
+        a.on_key(key(KeyCode::Down));
+        assert_eq!(a.sel, 1);
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.screen, Screen::FindingDetail);
+        assert_eq!(
+            a.on_key(key(KeyCode::Char('c'))),
+            Action::Copy("192.0.2.11".into())
+        );
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::Findings);
+        a.on_key(key(KeyCode::Char('/')));
+        assert_eq!(a.screen, Screen::Search);
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::Findings);
     }
 
     #[test]
@@ -687,6 +987,8 @@ mod tests {
             Screen::Pick,
             Screen::Detail,
             Screen::HostDetail,
+            Screen::Findings,
+            Screen::FindingDetail,
         ] {
             let mut a = App::new();
             a.screen = screen;

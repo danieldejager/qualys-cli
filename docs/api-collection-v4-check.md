@@ -61,6 +61,17 @@ The collection lists some detection field names as optional form keys, with desc
 | `QID`, `TYPE`, `SEVERITY`, `STATUS`, `TIMES_FOUND`, `IP`, `DNS`, `NETBIOS`, `OS`, `ID`, `TRACKING_METHOD`, `WARNING`/`URL` | Not present as response elements. | Unchanged. |
 | Knowledge Base `QID`, `TITLE`, `SEVERITY_LEVEL`, `VULN_TYPE`, `CVE_LIST`, `DIAGNOSIS`, `CONSEQUENCE`, `SOLUTION`, `PCI_FLAG`, `SIMPLE_RETURN` | Not present. | Unchanged. |
 
+## Open patchable findings
+
+`qualys findings` uses the same two paths. It was not part of the original collection check.
+
+| What the CLI sends | Where it is documented | Result |
+| --- | --- | --- |
+| Host List Detection `action=list`, `status=New,Active,Re-Opened`, `output_format=XML`, `truncation_limit`, optional `ips`, optional tag parameters | Already matched above. `ips` is the IPv4 form of `--host`. | Same parameters. No `qids`, so the response is every open detection on the selected hosts. |
+| Host List Detection `ipv6` | Current Host List Detection host filters. Not in this 2019 collection. | Sent for an IPv6 `--host` only when `--tag` is absent. With a tag, the address is matched on the returned hosts, because the current guide says `ipv6` rejects other target filters. |
+| KnowledgeBase `is_patchable=1` with `details=All` and `ids` | Current KnowledgeBase Download API: 1 returns vulnerabilities that have a patch. Not in this 2019 collection. | Sent in batches of at most 100 QIDs. A finding is kept only when the record's `PATCHABLE` element is 1. |
+| Reboot required | Not on either API. | Not requested and not inferred from `SOLUTION`. |
+
 ## What changed in the code
 
 Host List Detection requests from `qualys hosts` now include `output_format=XML`, the same way `qualys hosts --status` already did. `qualys hosts --tag` sends `use_tags=1`, `tag_set_by=name`, `tag_include_selector` (`any` or `all`) and `tag_set_include`. Comments in `src/kb.rs` and `src/hosts.rs` point here. The fixtures are still synthetic.
