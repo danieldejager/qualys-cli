@@ -23,7 +23,16 @@ All hosts and CVEs shown in the mockups under `docs/design/` are example data on
 - Data source: Qualys API vs CSV exports.
 - Qualys platform/region URL.
 - Language: Rust (chosen). ratatui is the leading option for the screen view.
-- Licence: proprietary, all rights reserved. See `LICENSE`. The package is not published (`publish = false`, `license = "LicenseRef-Proprietary"`).
+
+## Licence
+
+MIT. See `LICENSE`. The bundled Swagger UI under `docs/api/vendor/` keeps its own Apache-2.0 licence (`docs/api/vendor/LICENSE`). The crate is not published to crates.io (`publish = false`).
+
+Qualys is a trademark of its owner. This is an independent, unofficial tool and is not affiliated with, endorsed by or sponsored by Qualys, Inc. It only calls the documented Qualys API.
+
+## Contributing and security
+
+See `CONTRIBUTING.md` and `SECURITY.md`.
 
 ## Release archives
 

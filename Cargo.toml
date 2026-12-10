@@ -3,7 +3,8 @@ name = "qualys"
 version = "1.1.0"
 edition = "2021"
 description = "Terminal tool for Qualys QID lookups"
-license = "LicenseRef-Proprietary"
+license = "MIT"
+repository = "https://github.com/danieldejager/qualys-cli"
 publish = false
 
 [dependencies]
