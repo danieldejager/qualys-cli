@@ -232,6 +232,9 @@ pub struct FindingsDoc {
     pub tags: Vec<String>,
     pub tag_match: Option<String>,
     pub status: String,
+    /// Empty when every severity was requested.
+    pub severities: Vec<u8>,
+    pub patchable: bool,
     pub truncated: Option<String>,
     pub note: Option<String>,
     pub hosts: Vec<FindingHostDoc>,

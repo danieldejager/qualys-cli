@@ -75,7 +75,20 @@ pub fn load(
             host,
             tags,
             match_mode,
+            severities,
+            patchable,
         } => {
+            let sev = if severities.is_empty() {
+                None
+            } else {
+                Some(
+                    severities
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                )
+            };
             let args = findings::Args {
                 host: host.clone(),
                 tags: tags.clone(),
@@ -84,6 +97,8 @@ pub fn load(
                 } else {
                     Some(match_mode.clone())
                 },
+                sev,
+                patchable: *patchable,
                 ..Default::default()
             };
             let prepared = findings::prepare(&args)?;
@@ -98,6 +113,7 @@ pub fn load(
                 rows,
                 truncated: report.truncated,
                 note: report.note,
+                patchable: report.patchable,
             })
         }
         Query::Qid(q) => {
@@ -387,10 +403,11 @@ mod tests {
     }
 
     #[test]
-    fn findings_lookup_joins_detection_to_patchable_kb_records() {
+    fn findings_lookup_lists_severity_3_to_5_without_patchable_filter() {
         let det_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
             assert!(f.contains(&("ips", "192.0.2.10")));
             assert!(f.contains(&("status", "New,Active,Re-Opened")));
+            assert!(f.contains(&("severities", "5,4,3")));
             assert!(!f.iter().any(|(k, _)| *k == "qids"));
             Ok((
                 200,
@@ -398,7 +415,7 @@ mod tests {
             ))
         };
         let kb_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
-            assert!(f.contains(&("is_patchable", "1")));
+            assert!(!f.iter().any(|(k, _)| *k == "is_patchable"));
             assert!(f.contains(&("details", "All")));
             Ok((
                 200,
@@ -410,6 +427,8 @@ mod tests {
                 host: Some("192.0.2.10".into()),
                 tags: vec![],
                 match_mode: "any".into(),
+                severities: findings::GUI_DEFAULT_SEV.to_vec(),
+                patchable: false,
             },
             &kb_fetch,
             &det_fetch,
@@ -418,14 +437,22 @@ mod tests {
             PW,
         )
         .unwrap();
-        let Loaded::Findings { rows, note, .. } = r else {
+        let Loaded::Findings {
+            rows,
+            note,
+            patchable,
+            ..
+        } = r
+        else {
             panic!("findings")
         };
         assert!(note.is_none(), "{note:?}");
+        assert!(!patchable);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].finding.qid, "900001");
         assert_eq!(rows[0].host_ip, "192.0.2.10");
         assert!(rows[0].finding.solution.contains("Synthetic solution"));
+        // Severity 2 (900002) is outside the GUI default 3–5 filter.
         assert!(!rows.iter().any(|r| r.finding.qid == "900002"));
     }
 

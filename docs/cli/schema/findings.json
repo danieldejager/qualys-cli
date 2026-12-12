@@ -129,6 +129,18 @@
         "null"
       ]
     },
+    "patchable": {
+      "type": "boolean"
+    },
+    "severities": {
+      "description": "Empty when every severity was requested.",
+      "items": {
+        "format": "uint8",
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "type": "array"
+    },
     "status": {
       "type": "string"
     },
@@ -153,6 +165,8 @@
   },
   "required": [
     "hosts",
+    "patchable",
+    "severities",
     "status",
     "tags"
   ],

@@ -21,24 +21,40 @@ pub enum Query {
         names: Vec<String>,
         match_mode: String,
     },
-    /// Open patchable findings for a host, a tag, or both.
+    /// Open findings for a host, a tag, or both. The GUI defaults to
+    /// severity 3 to 5 and does not apply the patchable filter.
     /// `match_mode` is `any` or `all` when `tags` is non-empty.
     Findings {
         host: Option<String>,
         tags: Vec<String>,
         match_mode: String,
+        /// Highest first. Empty means every severity (CLI-style); the GUI
+        /// always fills this with [`crate::findings::GUI_DEFAULT_SEV`].
+        severities: Vec<u8>,
+        patchable: bool,
     },
+}
+
+fn gui_findings(host: Option<String>, tags: Vec<String>, match_mode: String) -> Query {
+    Query::Findings {
+        host,
+        tags,
+        match_mode,
+        severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
+        patchable: false,
+    }
 }
 
 /// Parse search input: digits are a QID, CVE-YYYY-NNNN (4 or more digits
 /// in the last part, any case) is a CVE id, `tag:Name` or
-/// `tag:all:Name,Other` is an asset-tag search, and `findings:` lists open
-/// patchable findings for a host and/or a tag. Anything else is an error.
+/// `tag:all:Name,Other` is an asset-tag search, an IP or hostname (or
+/// `findings:`) lists open findings severity 3 to 5. Anything else is an
+/// error.
 pub fn parse_query(input: &str) -> Result<Query, String> {
     let s = input.trim();
     if s.is_empty() {
         return Err(
-            "type a QID (digits), a CVE id (CVE-YYYY-NNNN), tag:Name, or findings:host".into(),
+            "type a QID, CVE id, IP, hostname, tag:Name, or findings:host".into(),
         );
     }
     if let Some(rest) = strip_prefix_ignore_case(s, "findings:") {
@@ -68,11 +84,21 @@ pub fn parse_query(input: &str) -> Result<Query, String> {
         }
         return Ok(Query::Qid(n));
     }
-    crate::kb::parse_cve(s).map(Query::Cve).map_err(|_| {
-        format!(
-            "invalid search '{s}': use a QID (digits), a CVE id (CVE-YYYY-NNNN), tag:Name, or findings:host"
-        )
-    })
+    if let Ok(cve) = crate::kb::parse_cve(s) {
+        return Ok(Query::Cve(cve));
+    }
+    // A failed CVE-shaped string must not fall through as a hostname.
+    if s.to_ascii_uppercase().starts_with("CVE") {
+        return Err(format!(
+            "invalid search '{s}': use a QID, CVE id, IP, hostname, tag:Name, or findings:host"
+        ));
+    }
+    if crate::findings::parse_host(s).is_ok() {
+        return Ok(gui_findings(Some(s.to_string()), Vec::new(), "any".into()));
+    }
+    Err(format!(
+        "invalid search '{s}': use a QID, CVE id, IP, hostname, tag:Name, or findings:host"
+    ))
 }
 
 /// `findings:` body: one host, `tag:Name` / `tag:all:A,B`, or both.
@@ -117,11 +143,7 @@ fn parse_findings(rest: &str) -> Result<Query, String> {
         );
     }
     let (match_mode, names) = tags.unwrap_or_else(|| ("any".into(), Vec::new()));
-    Ok(Query::Findings {
-        host,
-        tags: names,
-        match_mode,
-    })
+    Ok(gui_findings(host, names, match_mode))
 }
 
 fn strip_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
@@ -132,8 +154,34 @@ fn strip_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
+fn is_ip_like(input: &str) -> bool {
+    !input.is_empty()
+        && input
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() || ch == '.' || ch == ':')
+        && input.chars().any(|ch| ch == '.' || ch == ':')
+}
+
+fn is_hostname_like(input: &str) -> bool {
+    !input.is_empty()
+        && input
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic())
+        && input
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_')
+}
+
+fn cve_prefix_continues(input: &str, c: char) -> bool {
+    let up = format!("{}{}", input.to_ascii_uppercase(), c.to_ascii_uppercase());
+    "CVE-".starts_with(&up)
+        || (input.to_ascii_uppercase().starts_with("CVE-") && (c.is_ascii_digit() || c == '-'))
+}
+
 /// Character to append to the search box, or none when the key is not
-/// part of a QID, CVE id, or `tag:` search. Tag names keep their case.
+/// part of a QID, CVE id, IP, hostname, or `tag:` / `findings:` search.
+/// Tag names keep their case.
 pub fn search_char(input: &str, c: char) -> Option<char> {
     let low = input.to_ascii_lowercase();
     if low.starts_with("findings:") {
@@ -152,8 +200,28 @@ pub fn search_char(input: &str, c: char) -> Option<char> {
     if !c.is_ascii_digit() && "tag".starts_with(&next) {
         return Some(c.to_ascii_uppercase());
     }
-    if c.is_ascii_digit() || "CVE-".contains(c.to_ascii_uppercase()) {
+    if cve_prefix_continues(input, c) {
         return Some(c.to_ascii_uppercase());
+    }
+    // Once the user has started a CVE id, do not accept hostname characters.
+    if input.to_ascii_uppercase().starts_with("CVE") {
+        return None;
+    }
+    if input.bytes().all(|b| b.is_ascii_digit()) {
+        if c.is_ascii_digit() {
+            return Some(c);
+        }
+        if c == '.' || c == ':' {
+            return Some(c);
+        }
+    }
+    if is_ip_like(input) && (c.is_ascii_hexdigit() || c == '.' || c == ':') {
+        return Some(c);
+    }
+    if ((input.is_empty() && c.is_ascii_alphabetic()) || is_hostname_like(input))
+        && (c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    {
+        return Some(c);
     }
     None
 }
@@ -212,7 +280,7 @@ pub enum Loaded {
         hosts: Vec<Host>,
         truncated: Option<String>,
     },
-    /// Open patchable findings, one row per host and QID.
+    /// Open findings, one row per host and QID.
     Findings {
         host: Option<String>,
         tags: Vec<String>,
@@ -220,6 +288,7 @@ pub enum Loaded {
         rows: Vec<crate::findings::FlatRow>,
         truncated: Option<String>,
         note: Option<String>,
+        patchable: bool,
     },
 }
 
@@ -243,13 +312,14 @@ pub struct App {
     pub tags: Vec<String>,
     /// `any` or `all` when `tags` is non-empty.
     pub tag_match: String,
-    /// Open patchable findings. `findings_view` stays set so ESC from a new
+    /// Open findings list. `findings_view` stays set so ESC from a new
     /// search returns here, including when the list is empty.
     pub findings_view: bool,
     pub finding_rows: Vec<crate::findings::FlatRow>,
     pub findings_host: Option<String>,
     pub findings_tags: Vec<String>,
     pub findings_match: String,
+    pub findings_patchable: bool,
     /// Rows visible in the current list, set by the renderer (PageUp/Down).
     pub page_rows: usize,
     /// E was pressed; the next key picks CSV or JSON.
@@ -262,7 +332,8 @@ impl Default for App {
     }
 }
 
-pub const SEARCH_HINT: &str = "Type a QID, CVE id, tag:Name, or findings:host and press ENTER";
+pub const SEARCH_HINT: &str =
+    "Type a QID, CVE, IP, hostname, tag:Name, or findings:host and press ENTER";
 
 impl App {
     pub fn new() -> Self {
@@ -287,6 +358,7 @@ impl App {
             findings_host: None,
             findings_tags: Vec::new(),
             findings_match: String::new(),
+            findings_patchable: false,
             page_rows: 8,
             choosing_export: false,
         }
@@ -323,18 +395,41 @@ impl App {
                     names.join(", ")
                 )
             }
-            Query::Findings { host, tags, .. } => match (host, tags.is_empty()) {
-                (Some(h), true) => format!("Loading open patchable findings for {h}..."),
-                (None, false) => format!(
-                    "Loading open patchable findings for tag {}...",
-                    tags.join(", ")
-                ),
-                (Some(h), false) => format!(
-                    "Loading open patchable findings for {h} (tag {})...",
-                    tags.join(", ")
-                ),
-                (None, true) => "Loading open patchable findings...".into(),
-            },
+            Query::Findings {
+                host,
+                tags,
+                severities,
+                patchable,
+                ..
+            } => {
+                let kind = if *patchable {
+                    "open patchable findings"
+                } else {
+                    "open findings"
+                };
+                let sev = if severities.is_empty() {
+                    String::new()
+                } else {
+                    let list = severities
+                        .iter()
+                        .rev()
+                        .map(|s| s.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    format!(" (severity {list})")
+                };
+                match (host, tags.is_empty()) {
+                    (Some(h), true) => format!("Loading {kind} for {h}{sev}..."),
+                    (None, false) => {
+                        format!("Loading {kind} for tag {}{sev}...", tags.join(", "))
+                    }
+                    (Some(h), false) => format!(
+                        "Loading {kind} for {h} (tag {}){sev}...",
+                        tags.join(", ")
+                    ),
+                    (None, true) => format!("Loading {kind}{sev}..."),
+                }
+            }
         };
         self.status = what;
         self.status_kind = StatusKind::Loading;
@@ -715,6 +810,7 @@ impl App {
                 rows,
                 truncated,
                 note,
+                patchable,
             }) => {
                 self.vuln = None;
                 self.cve = None;
@@ -726,20 +822,33 @@ impl App {
                 self.findings_host = host;
                 self.findings_tags = tags;
                 self.findings_match = match_mode;
+                self.findings_patchable = patchable;
                 let n = rows.len();
                 let hosts_n = rows
                     .iter()
                     .map(|r| r.host_id.as_str())
                     .collect::<std::collections::BTreeSet<_>>()
                     .len();
+                let kind = if patchable {
+                    "open patchable finding"
+                } else {
+                    "open finding"
+                };
+                let plural = if n == 1 { "" } else { "s" };
                 let msg = if n == 0 {
-                    note.unwrap_or_else(|| "No open patchable findings".into())
+                    note.unwrap_or_else(|| {
+                        if patchable {
+                            "No open patchable findings".into()
+                        } else {
+                            "No open findings".into()
+                        }
+                    })
                 } else {
                     match &truncated {
-                        Some(t) => format!(
-                            "{n} open patchable finding(s) on {hosts_n} host(s), TRUNCATED: {t}"
-                        ),
-                        None => format!("{n} open patchable finding(s) on {hosts_n} host(s)"),
+                        Some(t) => {
+                            format!("{n} {kind}{plural} on {hosts_n} host(s), TRUNCATED: {t}")
+                        }
+                        None => format!("{n} {kind}{plural} on {hosts_n} host(s)"),
                     }
                 };
                 self.finding_rows = rows;
@@ -828,10 +937,20 @@ mod tests {
             parse_query("CVE-1999-0527"),
             Ok(Query::Cve("CVE-1999-0527".into()))
         );
+        // "12a" is a valid hostname now (NetBIOS-style), so it is a findings search.
+        assert_eq!(
+            parse_query("12a"),
+            Ok(Query::Findings {
+                host: Some("12a".into()),
+                tags: vec![],
+                match_mode: "any".into(),
+                severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
+                patchable: false,
+            })
+        );
         for bad in [
             "",
             "0",
-            "12a",
             "-1",
             "CVE-24-1234",
             "CVE-2024-123",
@@ -839,9 +958,9 @@ mod tests {
             "CVE-2024-1234-5",
             "CVE2024-1234",
             "CVE-20a4-1234",
-            "XYZ-2024-1234",
             "99999999999999999999999",
             "CVE-2024-1234;rm",
+            "CVE-1",
         ] {
             assert!(parse_query(bad).is_err(), "{bad}");
         }
@@ -868,6 +987,28 @@ mod tests {
                 host: Some("192.0.2.10".into()),
                 tags: vec![],
                 match_mode: "any".into(),
+                severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
+                patchable: false,
+            })
+        );
+        assert_eq!(
+            parse_query("192.0.2.10"),
+            Ok(Query::Findings {
+                host: Some("192.0.2.10".into()),
+                tags: vec![],
+                match_mode: "any".into(),
+                severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
+                patchable: false,
+            })
+        );
+        assert_eq!(
+            parse_query("host-a.example.invalid"),
+            Ok(Query::Findings {
+                host: Some("host-a.example.invalid".into()),
+                tags: vec![],
+                match_mode: "any".into(),
+                severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
+                patchable: false,
             })
         );
         assert_eq!(
@@ -876,6 +1017,8 @@ mod tests {
                 host: Some("host-a.example.invalid".into()),
                 tags: vec!["SDC".into(), "Web".into()],
                 match_mode: "all".into(),
+                severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
+                patchable: false,
             })
         );
         assert_eq!(
@@ -884,6 +1027,8 @@ mod tests {
                 host: None,
                 tags: vec!["SDC".into()],
                 match_mode: "any".into(),
+                severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
+                patchable: false,
             })
         );
         assert!(parse_query("findings:").is_err());
@@ -891,6 +1036,9 @@ mod tests {
         let mut b = App::new();
         typ(&mut b, "findings:192.0.2.10");
         assert_eq!(b.input, "FINDINGS:192.0.2.10");
+        let mut c = App::new();
+        typ(&mut c, "192.168.52.21");
+        assert_eq!(c.input, "192.168.52.21");
     }
 
     #[test]
@@ -906,6 +1054,8 @@ mod tests {
                 host: None,
                 tags: vec!["SDC".into()],
                 match_mode: "any".into(),
+                severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
+                patchable: false,
             }
         );
         let row = |ip: &str, qid: &str| crate::findings::FlatRow {
@@ -931,10 +1081,11 @@ mod tests {
                 rows: vec![row("192.0.2.10", "900001"), row("192.0.2.11", "900002")],
                 truncated: None,
                 note: None,
+                patchable: false,
             }),
         );
         assert_eq!(a.screen, Screen::Findings);
-        assert!(a.status.contains("2 open patchable"));
+        assert!(a.status.contains("2 open finding"));
         a.page_rows = 8;
         a.on_key(key(KeyCode::Down));
         assert_eq!(a.sel, 1);

@@ -46,10 +46,10 @@ enum Command {
     /// List hosts with a detection for QIDs or CVEs, or a severity trend by status
     #[command(after_long_help = HOSTS_EXAMPLES)]
     Hosts(HostsCmd),
-    /// List open patchable findings for a host or an asset tag
+    /// List open findings for a host or an asset tag
     #[command(after_long_help = FINDINGS_EXAMPLES)]
     Findings(FindingsCmd),
-    /// Full-screen lookup by QID or CVE: details, affected hosts, CSV or JSON export
+    /// Full-screen lookup by QID, CVE, IP, hostname or tag
     #[command(after_long_help = GUI_EXAMPLES)]
     Gui(GuiCmd),
     /// Remove stored credentials, config and cache from this computer
@@ -113,8 +113,9 @@ Examples:
   # List hosts with an open detection for that QID
   qualys hosts --qid 6600963
 
-  # Open patchable findings for one host, or for an asset tag
+  # Open findings for one host (all severities), or for an asset tag
   qualys findings --host 192.0.2.10
+  qualys findings --ip 192.0.2.10
   qualys findings --tag SDC
 
   # List hosts affected by a CVE (resolved to QIDs first)
@@ -281,11 +282,18 @@ One of --qid, --cve, --tag or --status (with no value) is required.
 
 const FINDINGS_EXAMPLES: &str = "\
 Examples:
-  # Open patchable findings on one host, by IP
+  # Open findings on one host, by IP (all severities, including non-patchable)
   qualys findings --host 192.0.2.10
+  qualys findings --ip 192.0.2.10
 
   # The same host by DNS name, short hostname or NetBIOS name
   qualys findings --host host-a.example.invalid
+
+  # Severity 3 to 5 only (Serious, Critical, Urgent)
+  qualys findings --host 192.0.2.10 --sev 3,4,5
+
+  # Only KnowledgeBase records with a patch available
+  qualys findings --host 192.0.2.10 --patchable
 
   # Every host with the asset tag SDC
   qualys findings --tag SDC
@@ -307,31 +315,36 @@ Examples:
   qualys findings --profile eu --tag SDC --verbose
 
 Host List Detection is called with status New, Active, Re-Opened.
-A finding is listed only when the KnowledgeBase record for its QID has
-PATCHABLE 1. That request sends is_patchable=1, in batches of at most 100
-QIDs. An IPv4 address is sent as ips. An IPv6 address is sent as ipv6
-when no --tag is set, and matched locally when --tag is set, because the
-detection API rejects other target filters together with ipv6. A hostname
-is matched against DNS, DNS_DATA hostname, FQDN and NetBIOS after the
-detection list returns: Host List Detection has no hostname filter.
-Combine --host with --tag to narrow that list.
+By default every open detection is listed (all severities). --sev
+narrows to those levels and is also sent as severities on the detection
+request. --patchable keeps only KnowledgeBase records with PATCHABLE 1
+and sends is_patchable=1, in batches of at most 100 QIDs. An IPv4
+address is sent as ips (--host and --ip are the same flag). An IPv6
+address is sent as ipv6 when no --tag is set, and matched locally when
+--tag is set, because the detection API rejects other target filters
+together with ipv6. A hostname is matched against DNS, DNS_DATA
+hostname, FQDN and NetBIOS after the detection list returns: Host List
+Detection has no hostname filter. Combine --host with --tag to narrow
+that list.
 
 This command lists findings. It does not deploy patches.
 Whether a fix needs a reboot is not in these APIs. Reboot information
 belongs to the Qualys Patch Management module, which this command does
 not call.
 
-One of --host or --tag is required. --tag-match needs --tag.
+One of --host/--ip or --tag is required. --tag-match needs --tag.
 --json is the machine-readable form.";
 
 const GUI_EXAMPLES: &str = "\
 Examples:
-  # Open the screen. Type a QID, a CVE id, tag:Web, or tag:all:Web,Database
+  # Open the screen. Type a QID, a CVE id, an IP, a hostname, tag:Web,
+  # or tag:all:Web,Database
   qualys gui
 
-  # Inside the screen, findings:192.0.2.10 or findings:tag:SDC lists
-  # open patchable findings. findings:host-a.example.invalid tag:SDC
-  # combines a host and a tag. There is no reboot checkbox.
+  # Inside the screen, type an IPv4/IPv6 address or hostname and press
+  # Enter for open findings severity 3 to 5. findings:192.0.2.10 or
+  # findings:tag:SDC does the same. findings:host-a.example.invalid
+  # tag:SDC combines a host and a tag. There is no reboot checkbox.
 
   # Use another profile
   qualys gui --profile eu
@@ -358,10 +371,11 @@ never overwrites); C copies the selected IP on a host or findings
 table, and every IP on the host detail screen, through the terminal
 (OSC 52); Q quits. Needs an interactive terminal of at least 80x24.
 
-A findings search is findings:<host>, findings:tag:Name,
-findings:tag:all:A,B, or findings:<host> tag:Name. The table is
-host, QID, severity and title. Enter shows the description, CVEs
-and solution. Reboot state is not available here.";
+A findings search is an IP or hostname, findings:<host>,
+findings:tag:Name, findings:tag:all:A,B, or findings:<host> tag:Name.
+The GUI lists severity 3 to 5. The table is host, QID, severity and
+title. Enter shows the description, CVEs and solution. Reboot state
+is not available here.";
 
 const UNINSTALL_EXAMPLES: &str = "\
 Examples:
@@ -537,7 +551,7 @@ fn run_remove(
 #[derive(ClapArgs)]
 struct FindingsCmd {
     /// One host: an IPv4 address, an IPv6 address, or a DNS or NetBIOS name
-    #[arg(long, value_name = "HOST")]
+    #[arg(long, visible_alias = "ip", value_name = "HOST")]
     host: Option<String>,
     /// Asset tag name (repeatable, comma separated). Alone, or with --host.
     #[arg(long, value_name = "NAME[,NAME...]")]
@@ -545,6 +559,12 @@ struct FindingsCmd {
     /// How several --tag names match a host: any (default) or all
     #[arg(long, value_name = "any|all")]
     tag_match: Option<String>,
+    /// Severities to list, 1 to 5, comma separated (default: all)
+    #[arg(long, value_name = "SEV[,SEV...]")]
+    sev: Option<String>,
+    /// Only KnowledgeBase records with a patch available (PATCHABLE 1)
+    #[arg(long)]
+    patchable: bool,
     /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
     #[arg(long)]
     limit: Option<u32>,
@@ -981,7 +1001,7 @@ fn run_findings(f: FindingsCmd, json: bool, output: Option<PathBuf>) -> ExitCode
     if f.host.is_none() && f.tag.is_empty() {
         return usage(
             json,
-            "one of --host <HOST> or --tag <NAME[,NAME...]> is required",
+            "one of --host/--ip <HOST> or --tag <NAME[,NAME...]> is required",
         );
     }
     if !f.tag.is_empty() {
@@ -991,6 +1011,9 @@ fn run_findings(f: FindingsCmd, json: bool, output: Option<PathBuf>) -> ExitCode
         if let Err(e) = hosts::parse_tag_match(f.tag_match.as_deref()) {
             return usage(json, &e);
         }
+    }
+    if let Err(e) = findings::parse_sev_filter(f.sev.as_deref()) {
+        return usage(json, &e);
     }
     conntest::set_verbose(f.verbose);
     let config_path = match config::default_config_path() {
@@ -1018,6 +1041,8 @@ fn run_findings(f: FindingsCmd, json: bool, output: Option<PathBuf>) -> ExitCode
         host: f.host,
         tags: f.tag,
         tag_match: f.tag_match,
+        sev: f.sev,
+        patchable: f.patchable,
         limit: f.limit,
         verbose: f.verbose,
         json,
