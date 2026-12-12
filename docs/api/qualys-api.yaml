@@ -26,7 +26,8 @@ paths:
       description: |
         Used by the connection test, `qualys kb`, CVE resolution, the
         severity fallback in `qualys hosts --status`, and `qualys findings`
-        (details=All, ids of the open QIDs, is_patchable=1).
+        (details=All, ids of the open QIDs; is_patchable=1 only with
+        --patchable).
         The collection's "Test KnowledgeBase Access" and "Knowledge base,
         list QIDs" examples use this path with the trailing slash.
       parameters:
@@ -138,10 +139,12 @@ components:
           type: string
           enum: ["1"]
           description: |
-            Sent only by qualys findings, as 1. The current Qualys
-            KnowledgeBase Download API says 1 returns vulnerabilities that
-            have a patch. The CLI still keeps a record only when the
-            PATCHABLE element is 1. Not checked against the 2019 collection.
+            Sent by qualys findings --patchable, as 1. Without --patchable
+            the CLI omits this parameter and lists every open detection.
+            The current Qualys KnowledgeBase Download API says 1 returns
+            vulnerabilities that have a patch. With --patchable the CLI
+            still keeps a record only when the PATCHABLE element is 1.
+            Not checked against the 2019 collection.
           x-qualys-confirmed: false
     KnowledgeBaseXml:
       type: object
@@ -238,9 +241,10 @@ components:
         severities:
           type: string
           description: |
-            Confirmed. Sent only by qualys hosts --status. Comma-separated
-            levels 1 to 5. The collection also allows a dash range; the CLI
-            does not send one.
+            Confirmed. Sent by qualys hosts --status and by qualys findings
+            --sev (and by the GUI host lookup, which defaults to 5,4,3).
+            Comma-separated levels 1 to 5. The collection also allows a dash
+            range; the CLI does not send one.
         show_reopened_info:
           type: string
           enum: ["1"]

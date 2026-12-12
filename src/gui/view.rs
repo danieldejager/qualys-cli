@@ -379,7 +379,7 @@ fn draw_finding(c: &mut Canvas, h: u16, row: Option<&FlatRow>) {
         c.sides(y);
     }
     let Some(row) = row else {
-        c.text(3, "No open patchable finding selected.", c.t.base);
+        c.text(3, "No open finding selected.", c.t.base);
         c.hline(h - 4, "╠", "═", "╣", &[]);
         return;
     };
@@ -542,7 +542,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
             );
             c.text(
                 prompt + 3,
-                "findings:host or findings:tag:Name lists open patchable QIDs.",
+                "IP, hostname, or findings:host lists severity 3-5 QIDs.",
                 t.base,
             );
             let divider = prompt + 4;

@@ -77,9 +77,20 @@ fn findings_help_lists_patchable_findings_and_not_reboot() {
         assert!(o.status.success(), "{form:?}");
         let out = String::from_utf8_lossy(&o.stdout);
         assert!(out.contains("--host <HOST>"), "{form:?}\n{out}");
+        assert!(out.contains("[alias: --ip]"), "{form:?}\n{out}");
+        assert!(out.contains("--sev <SEV[,SEV...]>"), "{form:?}\n{out}");
+        assert!(out.contains("--patchable"), "{form:?}\n{out}");
         assert!(out.contains("--tag <NAME[,NAME...]>"), "{form:?}");
         assert!(
             out.contains("qualys findings --host 192.0.2.10\n"),
+            "{form:?}"
+        );
+        assert!(
+            out.contains("qualys findings --ip 192.0.2.10\n"),
+            "{form:?}"
+        );
+        assert!(
+            out.contains("qualys findings --host 192.0.2.10 --sev 3,4,5\n"),
             "{form:?}"
         );
         assert!(out.contains("qualys findings --tag SDC\n"), "{form:?}");
