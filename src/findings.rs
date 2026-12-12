@@ -157,9 +157,7 @@ pub fn prepare(args: &Args) -> Result<Prepared, String> {
         hosts::parse_tag_names(&args.tags)?
     };
     if host.is_none() && tags.is_empty() {
-        return Err(
-            "one of --host/--ip <HOST> or --tag <NAME[,NAME...]> is required".into(),
-        );
+        return Err("one of --host/--ip <HOST> or --tag <NAME[,NAME...]> is required".into());
     }
     let tag_match = if tags.is_empty() {
         "any".into()
@@ -386,7 +384,11 @@ pub fn lookup_vulns(
             ];
             kb::post_checked(fetch, settings, username, password, &form)?
         } else {
-            let form = [("action", "list"), ("details", "All"), ("ids", ids.as_str())];
+            let form = [
+                ("action", "list"),
+                ("details", "All"),
+                ("ids", ids.as_str()),
+            ];
             kb::post_checked(fetch, settings, username, password, &form)?
         };
         if body.trim().is_empty() {
@@ -570,11 +572,7 @@ pub fn fetch_report(
         &qids,
         prepared.patchable,
     )?;
-    let joined = join(
-        &matched,
-        &vulns,
-        prepared.severities.as_deref(),
-    );
+    let joined = join(&matched, &vulns, prepared.severities.as_deref());
     if joined.is_empty() {
         let kind = if prepared.patchable {
             "open patchable findings"
@@ -1256,11 +1254,7 @@ mod tests {
             &kb_fetch,
         );
         out.result.unwrap();
-        assert!(
-            out.stdout.contains("No open findings"),
-            "{}",
-            out.stdout
-        );
+        assert!(out.stdout.contains("No open findings"), "{}", out.stdout);
         let got = calls.lock().unwrap().clone();
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[0].split(',').count(), kb::MAX_QIDS);

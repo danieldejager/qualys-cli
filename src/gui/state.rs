@@ -53,9 +53,7 @@ fn gui_findings(host: Option<String>, tags: Vec<String>, match_mode: String) -> 
 pub fn parse_query(input: &str) -> Result<Query, String> {
     let s = input.trim();
     if s.is_empty() {
-        return Err(
-            "type a QID, CVE id, IP, hostname, tag:Name, or findings:host".into(),
-        );
+        return Err("type a QID, CVE id, IP, hostname, tag:Name, or findings:host".into());
     }
     if let Some(rest) = strip_prefix_ignore_case(s, "findings:") {
         return parse_findings(rest);
@@ -423,10 +421,9 @@ impl App {
                     (None, false) => {
                         format!("Loading {kind} for tag {}{sev}...", tags.join(", "))
                     }
-                    (Some(h), false) => format!(
-                        "Loading {kind} for {h} (tag {}){sev}...",
-                        tags.join(", ")
-                    ),
+                    (Some(h), false) => {
+                        format!("Loading {kind} for {h} (tag {}){sev}...", tags.join(", "))
+                    }
                     (None, true) => format!("Loading {kind}{sev}..."),
                 }
             }
