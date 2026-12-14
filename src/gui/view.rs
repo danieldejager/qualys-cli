@@ -443,9 +443,9 @@ fn draw_runbook(c: &mut Canvas, h: u16, f: &crate::gui::runbook::Form) {
     let mut notes = vec![("Rules", f.setup.rules_dir.clone())];
     if !f.setup.defaults_used.is_empty() {
         notes.push((
-            "Defaults",
+            "WARNING",
             format!(
-                "built-in examples for {} (qualys runbook --init-rules)",
+                "built-in examples for {}; review them (--init-rules)",
                 f.setup.defaults_used.join(", ")
             ),
         ));
@@ -1047,7 +1047,7 @@ pub mod tests {
         assert!(text.contains("Severity  : < 3-5 >"), "{text}");
         assert!(
             text.contains(
-                "Defaults  : built-in examples for rules.csv (qualys runbook --init-rules)"
+                "WARNING   : built-in examples for rules.csv; review them (--init-rules)"
             ),
             "{text}"
         );

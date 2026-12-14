@@ -753,6 +753,34 @@ fn read_or_default(
     }
 }
 
+/// Phase overrides an Application Team rule may use. Every other phase is an
+/// infrastructure phase (or the P0 emergency phase) and is rejected.
+pub const APP_OVERRIDES: [&str; 3] = ["P5", "P6", "FT"];
+
+/// Every phase_override must be a [[phase]] id, and an Application Team rule
+/// may only override to P5, P6 or FT so app items never land in an
+/// infrastructure phase.
+fn check_overrides(rules: &[Rule], programme: &Programme) -> Result<(), String> {
+    for r in rules {
+        let Some(p) = &r.phase_override else {
+            continue;
+        };
+        if programme.phase(p).is_none() {
+            return Err(format!(
+                "rules.csv line {}: phase_override '{p}' is not a [[phase]] id in programme.toml",
+                r.line
+            ));
+        }
+        if r.owner == crate::runbook::engine::APP_TEAM && !APP_OVERRIDES.contains(&p.as_str()) {
+            return Err(format!(
+                "rules.csv line {} (priority {}, family '{}'): phase_override '{p}' is an infrastructure phase, but the rule is owned by the {}. Use P5, P6 or FT, or change the owner",
+                r.line, r.priority, r.family, r.owner
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Directory of the rule files for this config file.
 pub fn default_rules_dir(config_path: &Path) -> PathBuf {
     config_path
@@ -777,16 +805,7 @@ pub fn load(config_dir: &Path, rules_dir: &Path) -> Result<RunbookConfig, String
     let programme = parse_programme(&t, &l)?;
     let (t, l) = read_or_default(rules_dir, "hosts.toml", &mut used)?;
     let hosts = parse_hosts(&t, &l)?;
-    for r in &rules {
-        if let Some(p) = &r.phase_override {
-            if programme.phase(p).is_none() {
-                return Err(format!(
-                    "rules.csv line {}: phase_override '{p}' is not a [[phase]] id in programme.toml",
-                    r.line
-                ));
-            }
-        }
-    }
+    check_overrides(&rules, &programme)?;
     let zero_day_re = if programme.zero_day_regex.is_empty() {
         None
     } else {
@@ -868,8 +887,8 @@ mod tests {
         assert_eq!(cfg.sites[0].tag, "SITE-A");
         assert_eq!(cfg.sites[0].team.as_deref(), Some("Infrastructure Team"));
         assert_eq!(cfg.sites[1].owner, None);
-        assert_eq!(cfg.rules.len(), 7);
-        assert_eq!(cfg.eol.len(), 2);
+        assert_eq!(cfg.rules.len(), 24);
+        assert_eq!(cfg.eol.len(), 10);
         assert_eq!(cfg.commands[0].name, "Windows");
         assert_eq!(cfg.commands[1].name, "Linux");
         assert_eq!(cfg.registry.len(), 2);
@@ -946,6 +965,58 @@ mod tests {
             "eol.toml"
         )
         .is_err());
+    }
+
+    #[test]
+    fn phase_override_must_be_a_programme_phase() {
+        let programme = builtin().programme;
+        let head = "priority,title_regex,results_regex,qid_list,product_family,ownership,deployment_method,summary_category,phase_override,reboot,flag_for_review,review_reason,notes\n";
+        for owner in ["Infrastructure Team", "Application Team"] {
+            let t = format!(
+                "{head}30,Example Product,,,Example Product,{owner},Manual,Example,P9,no,no,,\n"
+            );
+            let rules = parse_rules(&t, "rules.csv").unwrap();
+            let e = check_overrides(&rules, &programme).unwrap_err();
+            assert_eq!(
+                e,
+                "rules.csv line 2: phase_override 'P9' is not a [[phase]] id in programme.toml"
+            );
+        }
+    }
+
+    #[test]
+    fn application_team_overrides_are_limited_to_p5_p6_and_ft() {
+        let programme = builtin().programme;
+        let head = "priority,title_regex,results_regex,qid_list,product_family,ownership,deployment_method,summary_category,phase_override,reboot,flag_for_review,review_reason,notes\n";
+        let rule = |owner: &str, p: &str| {
+            let t = format!(
+                "{head}20,Example App,,,Example App,{owner},Manual,Example App,{p},confirm,no,,\n"
+            );
+            parse_rules(&t, "rules.csv").unwrap()
+        };
+        for p in ["P0", "P1", "P2", "P3", "P4", "P7", "P8"] {
+            let e = check_overrides(&rule("Application Team", p), &programme).unwrap_err();
+            assert!(
+                e.contains("line 2")
+                    && e.contains("priority 20")
+                    && e.contains("Example App")
+                    && e.contains(&format!("'{p}'")),
+                "{e}"
+            );
+            // The same override is fine on an infrastructure rule.
+            check_overrides(&rule("Infrastructure Team", p), &programme).unwrap();
+        }
+        for p in APP_OVERRIDES {
+            check_overrides(&rule("Application Team", p), &programme).unwrap();
+        }
+        // Rejected at load too, from a local rules.csv.
+        let d = tempfile::tempdir().unwrap();
+        let rules = d.path().join(RULES_DIR);
+        std::fs::create_dir_all(&rules).unwrap();
+        let t = format!("{head}20,Example App,,,Example App,Application Team,Manual,Example App,P1,confirm,no,,\n");
+        std::fs::write(rules.join("rules.csv"), t).unwrap();
+        let e = load(d.path(), &rules).unwrap_err();
+        assert!(e.contains("Application Team") && e.contains("'P1'"), "{e}");
     }
 
     #[test]

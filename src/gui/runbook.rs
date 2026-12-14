@@ -351,6 +351,9 @@ pub fn summary_lines(ex: &runbook::Executed) -> Vec<String> {
         for c in d.qa.iter().filter(|c| !c.passed) {
             out.push(format!("QA {} failed: {}", c.id, c.name));
         }
+        for w in &d.warnings {
+            out.push(format!("QA warning: {w}"));
+        }
         if d.output.is_none() {
             out.push("Workbook not saved: a QA check failed".into());
         }
@@ -470,5 +473,29 @@ mod tests {
         assert!(f.on_done(Err("boom".into())).is_err());
         assert_eq!(f.lines.last().unwrap(), "Failed: boom");
         assert_eq!(f.on_key(KeyCode::Esc), FormAction::Back);
+    }
+
+    #[test]
+    fn summary_lines_include_qa_warnings() {
+        use crate::runbook::{conf, engine, exclude};
+        let cfg = conf::builtin();
+        let out = engine::build(vec![], &cfg, &Default::default());
+        let mut d = crate::runbook::summarise(&out, &cfg, exclude::for_api(0));
+        d.selector = "SITE-A".into();
+        d.warnings = vec!["Example warning one.".into(), "Example warning two.".into()];
+        let ex = runbook::Executed {
+            doc: runbook::RunbookDoc {
+                command: "runbook".into(),
+                source: "api".into(),
+                workbooks: vec![d],
+                failures: vec![],
+            },
+            qa_failed: false,
+            password: String::new(),
+        };
+        let l = summary_lines(&ex);
+        assert!(l[0].starts_with("SITE-A: 0 host-actions"), "{l:?}");
+        assert_eq!(l[1], "QA warning: Example warning one.");
+        assert_eq!(l[2], "QA warning: Example warning two.");
     }
 }

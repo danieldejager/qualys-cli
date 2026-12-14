@@ -127,3 +127,85 @@ note = "Extended support ends"
 impact = "Application restart"
 validation = "Application smoke test"
 coordination = "Agree a window with the application owner"
+
+# Generic starter pack family notes. Review them locally.
+
+[family."Microsoft .NET Framework"]
+impact = "Application restart; the server may need a reboot"
+validation = "Application smoke test"
+coordination = "Deployed by the central patch tool; the application owner agrees the window and tests"
+
+[family.".NET and ASP.NET runtimes"]
+impact = "Application restart"
+validation = "Application smoke test"
+coordination = "Agree a window with the application owner"
+
+[family."Java runtimes"]
+impact = "Application restart"
+validation = "Application smoke test; check the runtime version the application uses"
+coordination = "Agree a window with the application owner; confirm vendor support for the new version"
+
+[family."Apache Tomcat"]
+impact = "Service restart"
+validation = "Application smoke test"
+coordination = "Agree a window with the application owner"
+
+[family."Node.js"]
+impact = "Application restart"
+validation = "Application smoke test"
+coordination = "Agree a window with the application owner"
+
+[family."Scripting runtimes"]
+impact = "Application or service restart"
+validation = "Application smoke test"
+coordination = "Agree a window with the application owner"
+
+[family."Application frameworks and libraries"]
+impact = "Rebuild or reconfigure and redeploy the application"
+validation = "Application regression test; QID closed on re-scan"
+coordination = "Raise with the application owner or vendor"
+
+[family."Microsoft Silverlight"]
+impact = "None once removed"
+validation = "Application smoke test"
+coordination = "Confirm with the application owner that nothing still needs the plug-in"
+
+[family."Database client drivers"]
+impact = "Application restart"
+validation = "Application connection test"
+coordination = "Agree a window with the application owner"
+
+[family."SQL Server Management Studio"]
+impact = "None for servers; close the tool during the update"
+validation = "Tool starts and connects"
+coordination = "Standard change through the software deployment tool"
+
+[family."Microsoft SQL Server"]
+impact = "Database service restart; dependent applications pause"
+validation = "Database service running; application connection test"
+coordination = "Confirm the database owner and the maintenance window first"
+
+[family."Microsoft Windows"]
+impact = "Reboot"
+validation = "QID closed on re-scan"
+coordination = "Monthly patching by ring"
+
+[family."Microsoft IIS and HTTP stack"]
+impact = "Reboot with the cumulative update"
+validation = "Web service check; QID closed on re-scan"
+coordination = "Patched with the monthly Windows update"
+
+[family."Linux distribution packages"]
+impact = "Service restart; reboot for kernel updates"
+validation = "Service health check; QID closed on re-scan"
+coordination = "Dev and UAT first, then Prod"
+
+[family."Desktop third-party apps"]
+impact = "Application restart"
+validation = "Version check; QID closed on re-scan"
+coordination = "Software deployment tool"
+
+[family."Hypervisor guest tools"]
+impact = "Possible reboot"
+validation = "Guest tools version check"
+coordination = "Coordinate with the virtualisation platform team"

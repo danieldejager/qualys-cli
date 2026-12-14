@@ -1,6 +1,10 @@
-# qualys runbook: end-of-life decisions (SYNTHETIC EXAMPLE).
-# First matching product_regex wins. The product is the text after the colon
-# in an "EOL/Obsolete Software: ... Detected" title.
+# qualys runbook: end-of-life decisions (GENERIC STARTER PACK).
+# Review every entry locally before relying on it.
+# First matching product_regex wins. Each pattern is anchored: it must match
+# the whole product, which is the text after the colon in an
+# "EOL/Obsolete Software: ... Detected" title. Keep the catch-all last.
+# Decisions stay PROPOSED until the owner confirms them, and every EOL item
+# stays on the formal track (FT).
 
 [[eol]]
 product_regex = "Example Database 20\\d\\d"
@@ -8,6 +12,44 @@ owner = "Application Team"
 decision = "Upgrade"
 target = "Supported version, subject to vendor support"
 compensating_control = "Restrict database ports to the application tier"
+
+[[eol]]
+product_regex = "(Microsoft )?(ASP\\.NET|\\.NET).*"
+owner = "Application Team"
+flag_for_review = true
+
+[[eol]]
+product_regex = ".*\\b(Java|JRE|JDK|OpenJDK)\\b.*"
+owner = "Application Team"
+flag_for_review = true
+
+[[eol]]
+product_regex = ".*\\b(Tomcat|Node\\.js|Python|PHP|Ruby|Perl|Spring|Struts|ColdFusion)\\b.*"
+owner = "Application Team"
+flag_for_review = true
+
+[[eol]]
+product_regex = ".*Silverlight.*"
+owner = "Application Team"
+flag_for_review = true
+
+[[eol]]
+product_regex = ".*(MSXML|XML Core Services).*"
+owner = "Application Team"
+flag_for_review = true
+
+[[eol]]
+product_regex = ".*SQL Server.*"
+owner = "Application Team"
+flag_for_review = true
+
+[[eol]]
+product_regex = "(Microsoft )?Windows.*"
+owner = "Infrastructure Team"
+
+[[eol]]
+product_regex = ".*(Internet Explorer|Adobe (Acrobat|Reader|Flash)|Google Chrome|Mozilla Firefox|Microsoft Edge|Microsoft Office|7-Zip|WinRAR).*"
+owner = "Infrastructure Team"
 
 [[eol]]
 product_regex = ".*"
