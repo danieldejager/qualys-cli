@@ -27,23 +27,25 @@ All hosts, IPs, tags and sites in this file are invented examples (`host01.examp
 
 ## Install
 
-Download from the [v1.3.2 release](https://github.com/danieldejager/qualys-cli/releases/tag/v1.3.2). It has four assets:
+Download from the [v1.3.2 release](https://github.com/danieldejager/qualys-cli/releases/tag/v1.3.2). A later tag adds the Windows MSI and the macOS DMG. Until that release is published, use the archives below.
 
 | Asset | Contents |
 | --- | --- |
-| `qualys-v1.3.2-macos-universal.tar.gz` | One macOS `qualys` binary with arm64 and x86_64 slices, signed with a Developer ID Application certificate and notarised by Apple, plus `LICENSE` and `README.md` |
-| `qualys-v1.3.2-linux-x86_64.tar.gz` | Linux x86_64 `qualys` (links libdbus for Secret Service), plus `LICENSE` and `README.md` |
-| `qualys-v1.3.2-windows-x86_64.zip` | Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md` |
-| `SHA256SUMS` | SHA-256 of the three archives |
+| `qualys-<tag>-macos-universal.dmg` | macOS installer disk image. Open it and run `Install qualys-cli.pkg` to place `qualys` at `/usr/local/bin/qualys` (replacing any existing `qualys` or `qualys-cli` there). Signed and notarised. |
+| `qualys-<tag>-macos-universal.tar.gz` | One macOS `qualys` binary with arm64 and x86_64 slices, signed with a Developer ID Application certificate and notarised by Apple, plus `LICENSE` and `README.md` |
+| `qualys-<tag>-linux-x86_64.tar.gz` | Linux x86_64 `qualys` (links libdbus for Secret Service), plus `LICENSE` and `README.md` |
+| `qualys-<tag>-windows-x86_64.msi` | Windows installer. Places `qualys.exe` under `Program Files\qualys-cli` and appends that folder to the system `PATH`. |
+| `qualys-<tag>-windows-x86_64.zip` | Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md` (portable; no PATH change) |
+| `SHA256SUMS` | SHA-256 of those archives and installers |
 
-Each archive unpacks to a folder with the same name as the archive.
+Each portable archive unpacks to a folder with the same name as the archive.
 
 ### macOS (signed and notarised)
 
 ```
 curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.3.2/qualys-v1.3.2-macos-universal.tar.gz
 curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.3.2/SHA256SUMS
-grep macos-universal SHA256SUMS | shasum -a 256 -c -
+grep 'macos-universal.tar.gz' SHA256SUMS | shasum -a 256 -c -
 tar -xzf qualys-v1.3.2-macos-universal.tar.gz
 cd qualys-v1.3.2-macos-universal
 codesign --verify --strict --verbose=2 ./qualys
@@ -60,6 +62,8 @@ What to expect:
 
 A bare executable cannot hold a stapled ticket, so Gatekeeper checks the notarisation ticket online the first time a downloaded copy runs. Move the binary somewhere on your PATH, for example `sudo mv ./qualys /usr/local/bin/`.
 
+To install from the DMG instead: download `qualys-<tag>-macos-universal.dmg`, check it against `SHA256SUMS`, open the disk image, and run `Install qualys-cli.pkg`. The package writes `/usr/local/bin/qualys`, replacing any existing `qualys` or `qualys-cli` in that directory. Open a new Terminal window and run `qualys --version`.
+
 ### Linux
 
 ```
@@ -72,7 +76,9 @@ The binary needs libdbus at run time (present on desktop distributions). Without
 
 ### Windows
 
-Unpack `qualys-v1.3.2-windows-x86_64.zip` and run `qualys.exe` from PowerShell or Windows Terminal. Check the archive with `Get-FileHash .\qualys-v1.3.2-windows-x86_64.zip -Algorithm SHA256` against `SHA256SUMS`. If SmartScreen appears, choose More info, then Run anyway.
+Run `qualys-<tag>-windows-x86_64.msi` (Administrator). It installs `qualys.exe` under `Program Files\qualys-cli` and adds that folder to the system `PATH`, so `qualys` works in a new PowerShell or Windows Terminal window without a manual PATH edit. Uninstall from Apps & features; that also removes the PATH entry.
+
+Or unpack `qualys-v1.3.2-windows-x86_64.zip` and run `qualys.exe` from PowerShell or Windows Terminal. Check the archive with `Get-FileHash .\qualys-v1.3.2-windows-x86_64.zip -Algorithm SHA256` against `SHA256SUMS`. If SmartScreen appears, choose More info, then Run anyway.
 
 ## Configure and credentials
 
@@ -452,7 +458,7 @@ qualys logout --dry-run
 | `--dry-run` | List what would be removed and change nothing |
 | `-y, --yes` | Uninstall: do not ask (required when not in a terminal). Logout: accepted for scripts; logout never prompts |
 
-Uninstall removes the stored password of every known profile, the config directory (including `sites.toml` and the `runbook/` rules folder) and any cache or data directories. Logout removes only the stored passwords. Exported files and workbooks are not touched. The program itself is never deleted; uninstall prints the command to remove it.
+Uninstall removes the stored password of every known profile, the config directory (including `sites.toml` and the `runbook/` rules folder) and any cache or data directories. Logout removes only the stored passwords. Exported files and workbooks are not touched. The program itself is never deleted; uninstall prints the command to remove it. After the macOS `.pkg`, that path is `/usr/local/bin/qualys`. After the Windows MSI, remove `qualys-cli` from Apps & features (the installer also drops its system `PATH` entry). A portable `.exe` is locked while it is running, so stop it first.
 
 ## Build from source
 
