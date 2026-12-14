@@ -1,0 +1,16 @@
+# qualys runbook: end-of-life decisions (SYNTHETIC EXAMPLE).
+# First matching product_regex wins. The product is the text after the colon
+# in an "EOL/Obsolete Software: ... Detected" title.
+
+[[eol]]
+product_regex = "Example Database 20\\d\\d"
+owner = "Application Team"
+decision = "Upgrade"
+target = "Supported version, subject to vendor support"
+compensating_control = "Restrict database ports to the application tier"
+
+[[eol]]
+product_regex = ".*"
+owner = "Infrastructure Team"
+decision = "PROPOSED - owner to confirm"
+flag_for_review = true

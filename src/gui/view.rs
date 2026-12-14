@@ -408,12 +408,99 @@ fn draw_finding(c: &mut Canvas, h: u16, row: Option<&FlatRow>) {
     c.hline(h - 4, "╠", "═", "╣", &[]);
 }
 
+/// Runbook form, rules folder note, then the latest progress lines.
+fn draw_runbook(c: &mut Canvas, h: u16, f: &crate::gui::runbook::Form) {
+    use crate::gui::runbook::FIELDS;
+    let mut y = 3;
+    for (i, field) in FIELDS.iter().enumerate() {
+        c.sides(y);
+        let focused = i == f.focus && !f.running;
+        let marker = if focused { ">" } else { " " };
+        let x = put(c.buf, 1, y, marker, c.t.key, 1);
+        let x = put(
+            c.buf,
+            x + 1,
+            y,
+            &format!("{:<10}: ", field.label()),
+            c.t.label,
+            12,
+        );
+        let mut v = f.value(*field);
+        if focused && field.is_text() {
+            v.push('_');
+        }
+        let style = if focused { c.t.selected } else { c.t.value };
+        put(
+            c.buf,
+            x,
+            y,
+            &fit(&v, (c.w - 2 - x) as usize),
+            style,
+            c.w - 2 - x,
+        );
+        y += 1;
+    }
+    let mut notes = vec![("Rules", f.setup.rules_dir.clone())];
+    if !f.setup.defaults_used.is_empty() {
+        notes.push((
+            "Defaults",
+            format!(
+                "built-in examples for {} (qualys runbook --init-rules)",
+                f.setup.defaults_used.join(", ")
+            ),
+        ));
+    }
+    for (label, v) in notes {
+        c.sides(y);
+        let x = put(c.buf, 3, y, &format!("{label:<10}: "), c.t.label, 12);
+        put(
+            c.buf,
+            x,
+            y,
+            &fit(&v, (c.w - 2 - x) as usize),
+            c.t.base,
+            c.w - 2 - x,
+        );
+        y += 1;
+    }
+    c.hline(y, "╟", "─", "╢", &[]);
+    y += 1;
+    let end = h - 4;
+    let room = end.saturating_sub(y) as usize;
+    let start = f.lines.len().saturating_sub(room);
+    for line in &f.lines[start..] {
+        let style = if line.starts_with("Failed") || line.starts_with("QA ") {
+            c.t.error
+        } else {
+            c.t.value
+        };
+        c.text(y, &fit(line, (c.w - 4) as usize), style);
+        y += 1;
+    }
+    while y < end {
+        c.sides(y);
+        y += 1;
+    }
+    c.hline(end, "╠", "═", "╣", &[]);
+}
+
 fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'static str)] {
     if choosing_export {
         return &[("C", "CSV"), ("J", "JSON"), ("ESC", "Cancel")];
     }
     match screen {
-        Screen::Search => &[("ENTER", "Search"), ("ESC", "Back"), ("Q", "Quit")],
+        Screen::Search => &[
+            ("ENTER", "Search"),
+            ("ESC", "Back"),
+            ("F2", "Runbook"),
+            ("Q", "Quit"),
+        ],
+        Screen::Runbook => &[
+            ("UP/DOWN", "Field"),
+            ("LEFT/RIGHT", "Change"),
+            ("ENTER", "Build"),
+            ("ESC", "Back"),
+        ],
         Screen::Pick => &[
             ("UP/DOWN", "Move"),
             ("ENTER", "Select QID"),
@@ -497,6 +584,7 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
         Screen::HostDetail => "HOST DETAIL",
         Screen::Findings => "FINDINGS",
         Screen::FindingDetail => "FINDING",
+        Screen::Runbook => "RUNBOOK",
     };
     put(
         c.buf,
@@ -743,6 +831,11 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
             draw_finding(&mut c, h, row.as_ref());
             app.page_rows = app.page_rows.max(1);
         }
+        Screen::Runbook => {
+            if let Some(f) = &app.runbook {
+                draw_runbook(&mut c, h, f);
+            }
+        }
     }
 
     // Status line and key bar.
@@ -917,6 +1010,71 @@ pub mod tests {
         assert_eq!(app.page_rows, 8);
         assert!(row_text(&b, 19).starts_with("║►192.0.2.16 "));
         assert!(all_text(&b).contains("AFFECTED HOSTS (20 of 20)"));
+    }
+
+    #[test]
+    fn runbook_screen_at_80x24() {
+        use crate::gui::runbook::Setup;
+        use crate::gui::state::Action;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let mut app = App::new();
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        assert!(
+            row_text(&b, 22).contains("F2 Runbook"),
+            "{}",
+            row_text(&b, 22)
+        );
+        assert_eq!(
+            app.on_key(KeyEvent::from(KeyCode::F(2))),
+            Action::OpenRunbook
+        );
+        app.open_runbook(Setup {
+            sites: vec![crate::runbook::conf::Site {
+                tag: "SITE-A".into(),
+                owner: None,
+                team: None,
+            }],
+            rules_dir: "/home/user/.config/qualys/runbook".into(),
+            defaults_used: vec!["rules.csv".into()],
+            out_dir: "reports".into(),
+            problem: None,
+        });
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        let text = all_text(&b);
+        assert!(row_text(&b, 1).contains("RUNBOOK"));
+        assert!(text.contains("Build for : < One site >"), "{text}");
+        assert!(text.contains("Site      : < SITE-A >"), "{text}");
+        assert!(text.contains("Severity  : < 3-5 >"), "{text}");
+        assert!(
+            text.contains(
+                "Defaults  : built-in examples for rules.csv (qualys runbook --init-rules)"
+            ),
+            "{text}"
+        );
+        assert!(row_text(&b, 20).starts_with("╠"), "{text}");
+        assert!(row_text(&b, 22).contains("ENTER Build"));
+        let Action::Runbook(job) = app.on_key(KeyEvent::from(KeyCode::Enter)) else {
+            panic!()
+        };
+        assert_eq!(job.selections.len(), 1);
+        for i in 0..30 {
+            app.runbook_progress(&format!("line {i}"));
+        }
+        app.runbook_progress("Wrote reports/RUNBOOK-SITE-A-001-20261201.xlsx");
+        app.runbook_done(Ok(vec!["SITE-A: 20 host-actions".into()]));
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        let text = all_text(&b);
+        assert!(text.contains("SITE-A: 20 host-actions"), "{text}");
+        assert!(
+            text.contains("Finished: reports/RUNBOOK-SITE-A-001-20261201.xlsx"),
+            "{text}"
+        );
+        assert!(!text.contains("line 0 "), "older lines scroll off");
+        // ESC returns to search; F2 brings back the same form.
+        app.on_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.screen, Screen::Search);
+        let b = render_to(&mut app, 80, 24, Theme::color());
+        assert!(all_text(&b).contains("SEARCH"));
     }
 
     #[test]

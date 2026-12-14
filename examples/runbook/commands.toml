@@ -1,0 +1,51 @@
+# qualys runbook: the only commands allowed in run sheets (SYNTHETIC EXAMPLE).
+# OS groups are matched against the host OS (case insensitive regex), lowest
+# priority first. Stages: pre-check, backup, apply, reboot, verify, rescan,
+# rollback. Status: VERIFIED-VENDOR-DOC, STANDARD-OS or SITE-VERIFY.
+# Text in angle brackets is a template field for the operator to fill.
+
+[os.Windows]
+match = "Windows"
+priority = 1
+approach = "Central patch tool with the OS update service as source."
+
+[[os.Windows.steps]]
+stage = "pre-check"
+action = "Pending reboot check"
+command = "Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending'"
+status = "STANDARD-OS"
+
+[[os.Windows.steps]]
+stage = "apply"
+action = "Deploy approved patches to the ring"
+command = "Patch tool console: deploy to <ring> with the approved policy"
+status = "SITE-VERIFY"
+
+[[os.Windows.steps]]
+stage = "verify"
+action = "List installed updates"
+command = "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 20"
+status = "STANDARD-OS"
+
+[os.Linux]
+match = "Linux"
+priority = 2
+approach = "Package manager updates from the approved internal mirror."
+
+[[os.Linux.steps]]
+stage = "pre-check"
+action = "List pending security updates"
+command = "dnf updateinfo list --security"
+status = "STANDARD-OS"
+
+[[os.Linux.steps]]
+stage = "apply"
+action = "Apply security updates"
+command = "dnf upgrade --security -y"
+status = "STANDARD-OS"
+
+[[os.Linux.steps]]
+stage = "reboot"
+action = "Reboot when a kernel was updated"
+command = "needs-restarting -r || systemctl reboot"
+status = "SITE-VERIFY"

@@ -1,0 +1,320 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Applied": {
+      "description": "Where an exclusion was applied.",
+      "oneOf": [
+        {
+          "description": "Qualys removed the rows before they reached this run; it does not report how many.",
+          "enum": [
+            "at_source"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "Check": {
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "detail",
+        "id",
+        "name",
+        "passed"
+      ],
+      "type": "object"
+    },
+    "CountRow": {
+      "additionalProperties": false,
+      "properties": {
+        "host_actions": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "qids": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "host_actions",
+        "name",
+        "qids"
+      ],
+      "type": "object"
+    },
+    "Exclusion": {
+      "additionalProperties": false,
+      "description": "One exclusion reason.",
+      "properties": {
+        "applied": {
+          "$ref": "#/definitions/Applied"
+        },
+        "evidence": {
+          "description": "What keeps the rows out.",
+          "type": "string"
+        },
+        "removed": {
+          "description": "Rows this run removed after the response arrived; null when there is no per-row signal to check (superseded QIDs).",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "applied",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "Exclusions": {
+      "additionalProperties": false,
+      "description": "How superseded QIDs and non-running kernel findings were kept out of one workbook, and how many this run removed.",
+      "properties": {
+        "non_running_kernel": {
+          "$ref": "#/definitions/Exclusion"
+        },
+        "superseded": {
+          "$ref": "#/definitions/Exclusion"
+        }
+      },
+      "required": [
+        "non_running_kernel",
+        "superseded"
+      ],
+      "type": "object"
+    },
+    "Failure": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "selector": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "selector"
+      ],
+      "type": "object"
+    },
+    "Headline": {
+      "additionalProperties": false,
+      "properties": {
+        "duplicates": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "flagged": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "host_actions": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "ot_servers": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "qids": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "reopened": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "reopened_included": {
+          "type": "boolean"
+        },
+        "servers": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "source_rows": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "duplicates",
+        "flagged",
+        "host_actions",
+        "ot_servers",
+        "qids",
+        "reopened",
+        "reopened_included",
+        "servers",
+        "source_rows"
+      ],
+      "type": "object"
+    },
+    "OwnerMethodRow": {
+      "additionalProperties": false,
+      "properties": {
+        "host_actions": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "method": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "qids": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "host_actions",
+        "method",
+        "owner",
+        "qids"
+      ],
+      "type": "object"
+    },
+    "WorkbookDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "#/definitions/CountRow"
+          },
+          "type": "array"
+        },
+        "exclusions": {
+          "$ref": "#/definitions/Exclusions"
+        },
+        "headline": {
+          "$ref": "#/definitions/Headline"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "output": {
+          "description": "The file written, or null when QA failed and nothing was saved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner_method": {
+          "items": {
+            "$ref": "#/definitions/OwnerMethodRow"
+          },
+          "type": "array"
+        },
+        "phases": {
+          "items": {
+            "$ref": "#/definitions/CountRow"
+          },
+          "type": "array"
+        },
+        "qa": {
+          "items": {
+            "$ref": "#/definitions/Check"
+          },
+          "type": "array"
+        },
+        "selector": {
+          "type": "string"
+        },
+        "severities": {
+          "items": {
+            "$ref": "#/definitions/CountRow"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "categories",
+        "exclusions",
+        "headline",
+        "notes",
+        "owner_method",
+        "phases",
+        "qa",
+        "selector",
+        "severities"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Run summary for --json, one entry per workbook.",
+  "properties": {
+    "command": {
+      "type": "string"
+    },
+    "failures": {
+      "description": "Selections (sites or tags) that could not be built when several were requested. The others are still saved; the exit code is 1.",
+      "items": {
+        "$ref": "#/definitions/Failure"
+      },
+      "type": "array"
+    },
+    "source": {
+      "type": "string"
+    },
+    "workbooks": {
+      "items": {
+        "$ref": "#/definitions/WorkbookDoc"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "command",
+    "failures",
+    "source",
+    "workbooks"
+  ],
+  "title": "RunbookDoc",
+  "type": "object"
+}

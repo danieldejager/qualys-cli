@@ -1,0 +1,129 @@
+# qualys runbook: programme settings (SYNTHETIC EXAMPLE).
+
+doc_ref = "RUNBOOK-<SITE>-001"
+footer_left = "Internal Use Only"
+eol_prefix = "EOL/Obsolete Software"
+zero_day_regex = "no patch(es)? or fix(es)? (has|have) been made available|no vendor patch|not yet (been )?(released|available)"
+
+[severity_labels]
+5 = "Urgent"
+4 = "Critical"
+3 = "Serious"
+
+[palette]
+title = "1F3864"
+header = "2E5496"
+subtitle_text = "D9E2F3"
+callout = "FFF2CC"
+stripe = "F2F2F2"
+command_fill = "1E1E1E"
+command_text = "00FF66"
+sev5 = "C00000"
+sev4 = "ED7D31"
+sev3 = "FFC000"
+
+[fonts]
+body = "Arial"
+heading1 = "Arial"
+heading2 = "Arial"
+command = "Consolas"
+
+[[phase]]
+id = "P0"
+label = "P0 Emergency"
+order = 0
+owner_tool = "Infrastructure Team, central patch tool"
+validation = "Reboot; QID closed on re-scan; change record signed off"
+description = "Out of band fix for actively exploited issues."
+
+[[phase]]
+id = "P1"
+label = "P1 Windows OS"
+order = 1
+owner_tool = "Infrastructure Team, central patch tool"
+validation = "QID closed on re-scan"
+description = "Monthly OS patching by ring."
+
+[[phase]]
+id = "P2"
+label = "P2 Browsers and third-party apps"
+order = 2
+owner_tool = "Infrastructure Team, software deployment tool"
+validation = "Version check; QID closed on re-scan"
+description = "Update browsers, agents and third-party applications."
+
+[[phase]]
+id = "P3"
+label = "P3 Linux Dev and UAT"
+order = 3
+owner_tool = "Infrastructure Team, package manager"
+validation = "Service health check; QID closed on re-scan"
+description = "Linux updates on non-production rings first."
+
+[[phase]]
+id = "P4"
+label = "P4 Linux Prod"
+order = 4
+owner_tool = "Infrastructure Team, package manager"
+validation = "Service health check; QID closed on re-scan"
+description = "Linux updates on production after Dev and UAT."
+
+[[phase]]
+id = "P5"
+label = "P5 App-managed updates"
+order = 5
+owner_tool = "Application Team, application updater"
+validation = "Application smoke test"
+description = "Updates delivered by the application vendor tooling."
+
+[[phase]]
+id = "P6"
+label = "P6 Application remediation"
+order = 6
+owner_tool = "Application Team"
+validation = "Application smoke test; QID closed on re-scan"
+description = "Application-owned changes and runtime removals."
+
+[[phase]]
+id = "P7"
+label = "P7 Registry and hardening"
+order = 7
+owner_tool = "Infrastructure Team, configuration management"
+validation = "Audit mode first; QID closed on re-scan"
+description = "Configuration changes from the Registry Change Guide."
+
+[[phase]]
+id = "P8"
+label = "P8 Scripted configuration"
+order = 8
+owner_tool = "Infrastructure Team, scripts"
+validation = "QID closed on re-scan"
+description = "Scripted fixes that are not standard patches."
+
+[[phase]]
+id = "FT"
+label = "FT Formal track"
+order = 9
+owner_tool = "Change board"
+validation = "Risk acceptance or compensating control recorded"
+description = "End of life, no vendor patch, OT governance and unassigned items."
+
+[[role]]
+role = "Proposes and operates controls"
+name = "Example Security Lead"
+confirmed = false
+
+[[role]]
+role = "Approves changes"
+name = "Example Change Manager"
+confirmed = true
+
+[[lifecycle]]
+match = "Windows Server 2016"
+end = "2027-01-12"
+note = "Extended support ends"
+
+[family."Example Runtime 8"]
+impact = "Application restart"
+validation = "Application smoke test"
+coordination = "Agree a window with the application owner"

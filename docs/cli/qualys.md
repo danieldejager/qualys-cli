@@ -364,6 +364,62 @@ not call.
 One of --host/--ip or --tag is required. --tag-match needs --tag.
 --json is the machine-readable form.
 
+## `qualys runbook`
+
+Build a patch remediation workbook (Excel) for a site or asset tags
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated). Hosts with any of the tags are included (see --tag-match) |
+| `--site <TAG|all>` | Site code, which is the Qualys asset tag name (repeatable, comma separated), or "all" for every site in sites.toml. One workbook per site |
+| `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
+| `--sev <SEV[,SEV...]|3-5>` | Severities to include, 3 to 5 only: list or range (default 3-5) |
+| `--include-reopened` | Count Re-Opened findings in the workbook (default: listed but excluded) |
+| `--type <confirmed|potential|both>` | Detection type: confirmed (default), potential or both |
+| `--scores` | Add ARS, ACS and TruRisk columns (one extra Host List call per 500 hosts) |
+| `--rules-dir <DIR>` | Folder with the rule files (default: runbook folder beside config.toml) |
+| `--doc-ref <TEXT>` | Document reference for the footer and file name (default from programme.toml) |
+| `--xlsx <FILE>` | Workbook file to write (one selection only) |
+| `--out-dir <DIR>` | Folder for the workbooks (default: current folder) |
+| `--force` | Replace an existing workbook, or with --init-rules existing rule files |
+| `--allow-qa-fail` | Save the workbook even when a QA check fails (exit code is still 1) |
+| `--limit <LIMIT>` | Hosts per detection page (truncation_limit), 1 to 10000 (default 1000) |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `--list-sites` | Print the site tags from sites.toml and exit |
+| `--init-rules` | Write the example rule files and sites.toml for editing, then exit |
+| `-v, --verbose` | Print each request and the rate-limit headers to stderr (never credentials) |
+
+### Examples
+
+Examples:
+  # Workbook for one site. A site code is the Qualys asset tag name
+  qualys runbook --site SITE-A
+
+  # One workbook per site listed in sites.toml (beside config.toml)
+  qualys runbook --site all
+  qualys runbook --list-sites
+
+  # Hosts with any of these tags (repeatable, comma separated)
+  qualys runbook --tag Web-Tier --tag SITE-B
+  qualys runbook --tag Web-Tier,SITE-B --tag-match all
+
+  # Only severity 5, include Re-Opened findings, add ARS, ACS and TruRisk
+  qualys runbook --site SITE-A --sev 5 --include-reopened --scores
+
+  # Choose the file or folder; never overwrites unless --force
+  qualys runbook --site SITE-A --xlsx runbook-site-a.xlsx --force
+  qualys runbook --site all --out-dir reports
+
+  # Copy the example rule files to edit them (in the config folder)
+  qualys runbook --init-rules
+
+  # Summary as one JSON document, workbook path included
+  qualys runbook --site SITE-A --json
+
 ## `qualys gui`
 
 Full-screen lookup by QID, CVE, IP, hostname or tag

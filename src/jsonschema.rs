@@ -295,6 +295,7 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
         ("configure-show", schema::<ShowDoc>()),
         ("hosts-status", schema::<TrendDoc>()),
         ("uninstall", schema::<RemoveDoc>()),
+        ("runbook", schema::<crate::runbook::RunbookDoc>()),
     ]
 }
 

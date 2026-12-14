@@ -10,11 +10,14 @@ publish = false
 [dependencies]
 clap = { version = "4.6.7", features = ["derive"] }
 crossterm = "=0.29.0"
+csv = "=1.4.0"
 directories = "6"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
+regex = "=1.13.2"
 roxmltree = "0.21.2"
 rpassword = "7.5.4"
+rust_xlsxwriter = { version = "=0.106.0", default-features = false }
 schemars = { version = "0.8", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -23,4 +26,6 @@ toml = "1.1.8"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+calamine = "=0.40.0"
 tempfile = "3.27.0"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }

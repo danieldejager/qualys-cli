@@ -14,6 +14,7 @@ mod jsonout;
 mod jsonschema;
 mod kb;
 mod osc52;
+mod runbook;
 mod secrets;
 mod trend;
 mod uninstall;

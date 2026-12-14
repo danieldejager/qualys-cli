@@ -17,6 +17,7 @@
 //! it lists the QIDs that exactly match the CVE.
 
 pub mod csv;
+pub mod runbook;
 pub mod state;
 pub mod view;
 
@@ -158,6 +159,65 @@ fn load_live(profile: Option<&str>, query: &Query) -> Result<Loaded, String> {
     )
 }
 
+/// Messages from a background runbook build.
+enum RunbookMsg {
+    Progress(String),
+    Done(Result<Vec<String>, String>),
+}
+
+/// Read sites.toml and the rule files for the Runbook screen.
+fn runbook_setup() -> runbook::Setup {
+    let cwd = std::env::current_dir()
+        .map(|d| d.display().to_string())
+        .unwrap_or_else(|_| ".".into());
+    let mut s = runbook::Setup {
+        out_dir: cwd,
+        ..Default::default()
+    };
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => {
+            s.problem = Some(e);
+            return s;
+        }
+    };
+    let dir = config_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let rules_dir = crate::runbook::conf::default_rules_dir(&config_path);
+    s.rules_dir = rules_dir.display().to_string();
+    match crate::runbook::conf::load(&dir, &rules_dir) {
+        Ok(cfg) => {
+            s.rules_dir = cfg.rules_dir.display().to_string();
+            s.sites = cfg.sites;
+            s.defaults_used = cfg.defaults_used;
+        }
+        Err(e) => s.problem = Some(e),
+    }
+    s
+}
+
+/// Build the workbooks for a job with the real HTTP client.
+fn runbook_live(
+    job: &crate::runbook::Job,
+    progress: &mut dyn FnMut(&str),
+) -> Result<Vec<String>, String> {
+    let config_path = config::default_config_path()?;
+    let env = |k: &str| std::env::var(k).ok();
+    let post = crate::runbook::api::live_poster;
+    let sleep = |d: Duration| std::thread::sleep(d);
+    let renv = crate::runbook::Env {
+        config_path,
+        env: &env,
+        store: &KeyringStore,
+        post: &post,
+        sleep: &sleep,
+    };
+    let ex = crate::runbook::execute(job, &renv, progress)?;
+    Ok(runbook::summary_lines(&ex))
+}
+
 /// Restores the terminal when dropped (normal exit and error paths).
 struct Restore;
 impl Drop for Restore {
@@ -180,6 +240,7 @@ pub fn run(args: &Args) -> Result<(), String> {
     let _restore = Restore;
     let mut app = App::new();
     let (tx, rx) = mpsc::channel::<(u64, Result<Loaded, String>)>();
+    let (rtx, rrx) = mpsc::channel::<RunbookMsg>();
     let mut noted_banner = false;
     loop {
         if args.show_banner && !noted_banner {
@@ -207,6 +268,12 @@ pub fn run(args: &Args) -> Result<(), String> {
                 action = app.on_loaded(id, result);
             }
         }
+        while let Ok(m) = rrx.try_recv() {
+            match m {
+                RunbookMsg::Progress(l) => app.runbook_progress(&l),
+                RunbookMsg::Done(r) => app.runbook_done(r),
+            }
+        }
         match action {
             Action::None => {}
             Action::Quit => return Ok(()),
@@ -216,6 +283,18 @@ pub fn run(args: &Args) -> Result<(), String> {
                 std::thread::spawn(move || {
                     let r = load_live(profile.as_deref(), &query);
                     let _ = tx.send((id, r));
+                });
+            }
+            Action::OpenRunbook => app.open_runbook(runbook_setup()),
+            Action::Runbook(job) => {
+                let rtx = rtx.clone();
+                std::thread::spawn(move || {
+                    let ptx = rtx.clone();
+                    let mut progress = |l: &str| {
+                        let _ = ptx.send(RunbookMsg::Progress(l.to_string()));
+                    };
+                    let r = runbook_live(&job, &mut progress);
+                    let _ = rtx.send(RunbookMsg::Done(r));
                 });
             }
             Action::Copy(text) => {
