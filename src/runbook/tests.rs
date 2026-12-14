@@ -915,6 +915,24 @@ fn app_owned_windows_standard_patching_is_p5_and_off_the_windows_run_sheet() {
     let cells: Vec<&String> = run.iter().flatten().collect();
     assert!(cells.iter().any(|c| c.contains("900702")));
     assert!(!cells.iter().any(|c| c.contains("900701")));
+    // The app-owned item is in the Application Runbook instead.
+    let app = &book
+        .iter()
+        .find(|(n, _)| n == "Application Runbook")
+        .unwrap()
+        .1;
+    let cells: Vec<&String> = app.iter().flatten().collect();
+    // It is grouped by product family with its scope, not listed by QID.
+    let at = cells
+        .iter()
+        .position(|c| *c == "Example App")
+        .expect("family row");
+    assert_eq!(cells[at + 1], "1 QIDs, 1 host-actions: host21.example.test");
+    assert_eq!(cells[at + 2], "Standard OS patching");
+    assert!(
+        !cells.iter().any(|c| *c == "Microsoft Windows"),
+        "{cells:?}"
+    );
 }
 
 #[test]

@@ -394,7 +394,9 @@ fn is_linux(group: &str) -> bool {
 /// Phase precedence: first match wins, so each host-action lands in one phase.
 /// Application Team items are decided before any infrastructure phase, so
 /// an app-owned finding on Windows or Linux never lands in P1 to P4, P7 or
-/// P8. Only the formal track (FT) is shared.
+/// P8. Only the formal track (FT) is shared. A rule's phase_override wins,
+/// but rules load rejects an Application Team rule whose override is not P5,
+/// P6 or FT, so the override cannot break this either.
 pub fn phase_for(r: &Row, phase_override: Option<&str>) -> String {
     if let Some(p) = phase_override {
         return p.to_string();
@@ -965,7 +967,7 @@ mod tests {
                 "P1",
             ),
             (
-                "Microsoft Internet Information Services (IIS) Denial of Service",
+                "Microsoft Internet Information Services Remote Code Execution Vulnerability",
                 WIN,
                 "Microsoft IIS and HTTP stack",
                 "P1",
@@ -1031,6 +1033,90 @@ mod tests {
             WIN,
         );
         assert_eq!(r.category, C_BROWSERS);
+        // Service permission findings named after Windows stay hardening work,
+        // not the Windows cumulative update (rule 40, P1).
+        let r = route(900313, "Windows Service Weak Permissions", WIN);
+        assert_eq!(
+            (r.family.as_str(), r.category.as_str(), r.phase.as_str()),
+            ("Service Hardening", C_REGISTRY, "P7")
+        );
+        let r = route(
+            900314,
+            "SLES Security Update for openssl (SUSE-SU-2026:0001-1)",
+            LNX,
+        );
+        assert_eq!(
+            (r.family.as_str(), r.phase.as_str()),
+            ("Linux distribution packages", "P4")
+        );
+    }
+
+    #[test]
+    fn starter_pack_desktop_apps_and_sql_server_split() {
+        // (title, family, owner, phase)
+        let table = [
+            (
+                "Microsoft Office Security Update for March 2026",
+                "Desktop third-party apps",
+                INFRA_TEAM,
+                "P2",
+            ),
+            (
+                "Microsoft 365 Apps Remote Code Execution Vulnerability",
+                "Desktop third-party apps",
+                INFRA_TEAM,
+                "P2",
+            ),
+            (
+                "LibreOffice Multiple Vulnerabilities",
+                "Desktop third-party apps",
+                INFRA_TEAM,
+                "P2",
+            ),
+            (
+                "Microsoft SQL Server Security Update for March 2026",
+                "Desktop third-party apps",
+                INFRA_TEAM,
+                "P2",
+            ),
+            (
+                "Microsoft Visual C++ Redistributable Remote Code Execution Vulnerability",
+                "Desktop third-party apps",
+                INFRA_TEAM,
+                "P2",
+            ),
+            // Drivers: rule 27 has the lower priority number, so it wins.
+            (
+                "Microsoft SQL Server ODBC Driver Remote Code Execution Vulnerability",
+                "Database client drivers",
+                APP_TEAM,
+                "P5",
+            ),
+            (
+                "Microsoft SQL Server OLE DB Driver Security Update",
+                "Database client drivers",
+                APP_TEAM,
+                "P5",
+            ),
+        ];
+        for (i, (title, family, owner, phase)) in table.iter().enumerate() {
+            let r = route(900500 + i as u64, title, WIN);
+            assert_eq!(
+                (r.family.as_str(), r.owner.as_str(), r.phase.as_str()),
+                (*family, *owner, *phase),
+                "{title}"
+            );
+        }
+        // An EOL SQL Server engine is still caught by eol.toml, not rule 41.
+        let r = route(
+            900520,
+            "EOL/Obsolete Software: Microsoft SQL Server 2014 Detected",
+            WIN,
+        );
+        assert_eq!(
+            (r.owner.as_str(), r.method.as_str(), r.phase.as_str()),
+            (APP_TEAM, M_EOL, "FT")
+        );
     }
 
     #[test]
