@@ -887,7 +887,7 @@ mod tests {
         assert_eq!(cfg.sites[0].tag, "SITE-A");
         assert_eq!(cfg.sites[0].team.as_deref(), Some("Infrastructure Team"));
         assert_eq!(cfg.sites[1].owner, None);
-        assert_eq!(cfg.rules.len(), 22);
+        assert_eq!(cfg.rules.len(), 24);
         assert_eq!(cfg.eol.len(), 10);
         assert_eq!(cfg.commands[0].name, "Windows");
         assert_eq!(cfg.commands[1].name, "Linux");
@@ -965,6 +965,23 @@ mod tests {
             "eol.toml"
         )
         .is_err());
+    }
+
+    #[test]
+    fn phase_override_must_be_a_programme_phase() {
+        let programme = builtin().programme;
+        let head = "priority,title_regex,results_regex,qid_list,product_family,ownership,deployment_method,summary_category,phase_override,reboot,flag_for_review,review_reason,notes\n";
+        for owner in ["Infrastructure Team", "Application Team"] {
+            let t = format!(
+                "{head}30,Example Product,,,Example Product,{owner},Manual,Example,P9,no,no,,\n"
+            );
+            let rules = parse_rules(&t, "rules.csv").unwrap();
+            let e = check_overrides(&rules, &programme).unwrap_err();
+            assert_eq!(
+                e,
+                "rules.csv line 2: phase_override 'P9' is not a [[phase]] id in programme.toml"
+            );
+        }
     }
 
     #[test]

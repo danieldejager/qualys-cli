@@ -175,6 +175,16 @@ impact = "Application restart"
 validation = "Application connection test"
 coordination = "Agree a window with the application owner"
 
+[family."SQL Server Management Studio"]
+impact = "None for servers; close the tool during the update"
+validation = "Tool starts and connects"
+coordination = "Standard change through the software deployment tool"
+
+[family."Microsoft SQL Server"]
+impact = "Database service restart; dependent applications pause"
+validation = "Database service running; application connection test"
+coordination = "Confirm the database owner and the maintenance window first"
+
 [family."Microsoft Windows"]
 impact = "Reboot"
 validation = "QID closed on re-scan"

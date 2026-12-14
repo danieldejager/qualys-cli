@@ -1074,12 +1074,6 @@ mod tests {
                 "P2",
             ),
             (
-                "Microsoft SQL Server Security Update for March 2026",
-                "Desktop third-party apps",
-                INFRA_TEAM,
-                "P2",
-            ),
-            (
                 "Microsoft Visual C++ Redistributable Remote Code Execution Vulnerability",
                 "Desktop third-party apps",
                 INFRA_TEAM,
@@ -1098,6 +1092,32 @@ mod tests {
                 APP_TEAM,
                 "P5",
             ),
+            (
+                "Microsoft SQL Server Native Client Remote Code Execution Vulnerability",
+                "Database client drivers",
+                APP_TEAM,
+                "P5",
+            ),
+            // The admin tool (rule 28) is desktop software for infrastructure.
+            (
+                "Microsoft SQL Server Management Studio Information Disclosure",
+                "SQL Server Management Studio",
+                INFRA_TEAM,
+                "P2",
+            ),
+            // The engine and its services (rule 29) are app-owned and flagged.
+            (
+                "Microsoft SQL Server Remote Code Execution Vulnerability",
+                "Microsoft SQL Server",
+                APP_TEAM,
+                "P5",
+            ),
+            (
+                "Microsoft SQL Server Reporting Services Spoofing Vulnerability",
+                "Microsoft SQL Server",
+                APP_TEAM,
+                "P5",
+            ),
         ];
         for (i, (title, family, owner, phase)) in table.iter().enumerate() {
             let r = route(900500 + i as u64, title, WIN);
@@ -1106,8 +1126,15 @@ mod tests {
                 (*family, *owner, *phase),
                 "{title}"
             );
+            // Only the database engine rule asks for review.
+            assert_eq!(r.flagged, *family == "Microsoft SQL Server", "{title}");
+            if r.flagged {
+                assert_eq!(r.category, "Database Engines");
+                assert_eq!(r.method, M_APP);
+                assert!(r.reason.contains("database owner and maintenance window"));
+            }
         }
-        // An EOL SQL Server engine is still caught by eol.toml, not rule 41.
+        // An EOL SQL Server engine is still caught by eol.toml, not rule 29.
         let r = route(
             900520,
             "EOL/Obsolete Software: Microsoft SQL Server 2014 Detected",
