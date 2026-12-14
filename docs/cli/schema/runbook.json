@@ -2,6 +2,25 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
+    "Applied": {
+      "description": "Where an exclusion was applied.",
+      "oneOf": [
+        {
+          "description": "Qualys removed the rows before they reached this run; it does not report how many.",
+          "enum": [
+            "at_source"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "This run removed the rows it was given, and counted them.",
+          "enum": [
+            "in_this_run"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "Check": {
       "properties": {
         "detail": {
@@ -48,6 +67,50 @@
         "host_actions",
         "name",
         "qids"
+      ],
+      "type": "object"
+    },
+    "Exclusion": {
+      "additionalProperties": false,
+      "description": "One exclusion reason.",
+      "properties": {
+        "applied": {
+          "$ref": "#/definitions/Applied"
+        },
+        "evidence": {
+          "description": "What proves the exclusion.",
+          "type": "string"
+        },
+        "removed": {
+          "description": "Rows removed by this run; null when applied at source only, because Qualys does not report the count.",
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "applied",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "Exclusions": {
+      "additionalProperties": false,
+      "description": "How superseded QIDs and non-running kernel findings were kept out of one workbook, and how many this run removed.",
+      "properties": {
+        "non_running_kernel": {
+          "$ref": "#/definitions/Exclusion"
+        },
+        "superseded": {
+          "$ref": "#/definitions/Exclusion"
+        }
+      },
+      "required": [
+        "non_running_kernel",
+        "superseded"
       ],
       "type": "object"
     },
@@ -164,6 +227,9 @@
           },
           "type": "array"
         },
+        "exclusions": {
+          "$ref": "#/definitions/Exclusions"
+        },
         "headline": {
           "$ref": "#/definitions/Headline"
         },
@@ -216,6 +282,7 @@
       },
       "required": [
         "categories",
+        "exclusions",
         "headline",
         "notes",
         "owner_method",

@@ -278,7 +278,7 @@ The request sends `use_tags=1`, `tag_set_by=name`, `tag_include_selector=any` (o
 - Severity 3 to 5 only (Serious, Critical, Urgent). `--sev` narrows it (`5`, `4,5`, `4-5`); anything below 3 is rejected. Nothing lower is fetched or written.
 - Statuses New and Active. Re-Opened findings are counted and listed in their own section of the Master Run Sheet but excluded from the totals; `--include-reopened` counts them.
 - Confirmed vulnerabilities by default (`--type potential`, or `--type both` for confirmed and potential; `all` is accepted as an alias for `both`).
-- Two exclusions are always on: `filter_superseded_qids=1` removes QIDs superseded by another QID, and `arf_kernel_filter=1` removes kernel vulnerabilities found on non-running Linux kernels. Both parameters are documented on the Qualys [Host List Detection](https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-assets/host_lists/host_detection.htm) API page.
+- Two exclusions are always on and never reach a workbook: `filter_superseded_qids=1` removes QIDs superseded by another QID on the same host, and `arf_kernel_filter=1` removes kernel vulnerabilities found on non-running Linux kernels. Both parameters are documented on the Qualys [Host List Detection](https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-assets/host_lists/host_detection.htm) API page. With `--from-csv` the file must prove both, or the run stops (see Offline: --from-csv). The Summary tab and the JSON `exclusions` object show, for each reason, whether it was applied at source by Qualys (which does not report a count) or in this run (with the count).
 - Duplicate rows (same host and QID) are dropped and counted.
 
 ### Flags
@@ -288,7 +288,7 @@ The request sends `use_tags=1`, `tag_set_by=name`, `tag_include_selector=any` (o
 | `--site <TAG|all>` | Site code, which is the Qualys asset tag name (repeatable, comma separated), or `all` for every site in `sites.toml`. One workbook per site |
 | `--tag <NAME[,NAME...]>` | Asset tag names (repeatable, comma separated). One workbook |
 | `--tag-match <any|all>` | How several `--tag` names match a host: any (default) or all |
-| `--from-csv <FILE>` | Build from a Qualys scan report CSV export instead of the API. With `--tag` or `--site`, rows are kept by the Associated Tags column |
+| `--from-csv <FILE>` | Build from a Qualys CSV export instead of the API. The file must prove that superseded QIDs and non-running kernel findings are left out, or the run stops. With `--tag` or `--site`, rows are kept by the Associated Tags column |
 | `--sev <SEV[,SEV...]|3-5>` | Severities to include, 3 to 5 only: list or range (default 3-5) |
 | `--include-reopened` | Count Re-Opened findings (default: listed but excluded) |
 | `--type <confirmed|potential|both>` | Detection type (default confirmed) |
@@ -367,7 +367,16 @@ Requests are sequential. On HTTP 409 or 429 the client reads `X-RateLimit-ToWait
 
 ### Offline: --from-csv
 
-`--from-csv` reads a Qualys scan report CSV export (UTF-8, with or without BOM, or Windows-1252). Metadata lines above the header are skipped, and missing required columns (IP, DNS, OS, QID, Title, Severity, Vuln Status, First Detected) are reported by name. Superseded QIDs and non-running kernel findings are excluded only if the export was generated with those filters; the workbook notes this.
+`--from-csv` reads a Qualys CSV export (UTF-8, with or without BOM, or Windows-1252). Missing required columns (IP, DNS, OS, QID, Title, Severity, Vuln Status, First Detected) are reported by name.
+
+Superseded QIDs and non-running kernel findings must never reach a workbook, so the file has to prove both exclusions. If it cannot, the run stops with an error that says what is missing, and nothing is saved. There is no override, and `--allow-qa-fail` does not apply.
+
+- Superseded QIDs: a line above the column header must echo `filter_superseded_qids=1` (as `"filter_superseded_qids","1"` or `filter_superseded_qids=1`). Qualys decides supersession per host, from the QIDs detected on that host, and marks no superseded rows; the KnowledgeBase API has no supersession field. So superseded rows cannot be removed after export.
+- Non-running kernels: an `Affect Running Kernel` (or `AFFECT_RUNNING_KERNEL`) column, where rows with 0 are removed and counted, rows with 1 are kept, and empty means not kernel related; or an echoed `arf_kernel_filter=1` or `3`, which return no non-running kernel findings.
+
+A Host List Detection export with `output_format=CSV`, `echo_request=1` (which lists the request parameters in the header), `filter_superseded_qids=1` and `arf_kernel_filter=4` meets both. Scan report CSVs exported from a report template do not carry either signal in a documented form, so they are refused; run without `--from-csv` to pull from the API instead. See `examples/runbook/scan_report_synthetic.csv`.
+
+Sources: [Host List Detection](https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-assets/host_lists/host_detection.htm), [Cloud Platform 10.8 API release notes](https://cdn2.qualys.com/docs/release-notes/qualys-cloud-platform-10.8-api-release-notes.pdf), [patch supersedence](https://docs.qualys.com/en/vm/latest/search_lists/search_lists_exclude_superseded_patches.htm), [KnowledgeBase](https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-scan/kbase/knowledgebase.htm).
 
 ## qualys gui: terminal UI
 
@@ -399,7 +408,7 @@ Press F2 on the search screen. The form has:
 | Build for | One site, All sites or Tags (LEFT/RIGHT) |
 | Site | The site tags from `sites.toml` (LEFT/RIGHT) |
 | Tags | Tag names, comma separated (typed) |
-| CSV file | Optional scan report CSV for offline mode (typed) |
+| CSV file | Optional CSV export for offline mode (typed) |
 | Severity | 3-5, 4-5 or 5 |
 | Re-Opened | Include Re-Opened findings (SPACE) |
 | Scores | Add ARS, ACS and TruRisk (SPACE) |

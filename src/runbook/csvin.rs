@@ -1,11 +1,21 @@
-//! Offline mode: read a Qualys detailed scan report CSV into the same
-//! internal model as the API path.
+//! Offline mode: read a Qualys CSV export into the same internal model as
+//! the API path.
 //!
-//! Metadata lines before the column header are skipped (the header is the
-//! first row with IP, DNS and QID). Multi-line quoted cells are handled by
+//! Metadata lines before the column header (the first row with IP, DNS and
+//! QID) are not findings; request parameters echoed there
+//! (echo_request=1) and an Affect Running Kernel column are kept as
+//! evidence for the exclusions in [super::exclude]. Multi-line quoted cells are handled by
 //! the csv crate. The bytes are read as UTF-8, else as Windows-1252.
 
 use super::engine::Finding;
+use super::exclude::{self, CsvEvidence};
+
+/// A parsed export: findings in file order and the exclusion evidence.
+#[derive(Debug, Clone, Default)]
+pub struct Report {
+    pub findings: Vec<Finding>,
+    pub evidence: CsvEvidence,
+}
 
 pub const REQUIRED: [&str; 8] = [
     "IP",
@@ -44,14 +54,16 @@ fn vtype(s: &str) -> String {
     }
 }
 
-/// Parse report text. Returns the findings in file order.
-pub fn parse(text: &str) -> Result<Vec<Finding>, String> {
+/// Parse report text.
+pub fn parse(text: &str) -> Result<Report, String> {
     let mut rd = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
         .from_reader(text.as_bytes());
     let mut header: Option<Vec<String>> = None;
     let mut out = Vec::new();
+    let mut evidence = CsvEvidence::default();
+    let mut kernel_col: Option<usize> = None;
     for rec in rd.records() {
         let rec = rec.map_err(|e| format!("could not read the CSV: {e}"))?;
         let Some(h) = &header else {
@@ -71,7 +83,11 @@ pub fn parse(text: &str) -> Result<Vec<Finding>, String> {
                         missing.join(", ")
                     ));
                 }
+                kernel_col = cells.iter().position(|c| exclude::is_kernel_column(c));
+                evidence.kernel_column = kernel_col.is_some();
                 header = Some(cells);
+            } else {
+                evidence.params.extend(exclude::params_from_row(&cells));
             }
             continue;
         };
@@ -101,6 +117,11 @@ pub fn parse(text: &str) -> Result<Vec<Finding>, String> {
             .parse()
             .map_err(|_| format!("CSV line {line}: invalid Severity '{}'", get("Severity")))?;
         let qds_factors = Vec::new();
+        let running_kernel = match kernel_col {
+            Some(i) => exclude::parse_flag(rec.get(i).unwrap_or(""))
+                .map_err(|e| format!("CSV line {line}: {e}"))?,
+            None => None,
+        };
         out.push(Finding {
             host_id: first(&["Host ID", "QG HostID"]),
             ip: get("IP"),
@@ -137,16 +158,20 @@ pub fn parse(text: &str) -> Result<Vec<Finding>, String> {
             ars: get("ARS"),
             acs: get("ACS"),
             trurisk: first(&["TruRisk Score", "TruRisk"]),
+            running_kernel,
         });
     }
     if header.is_none() {
         return Err("no column header found: expected a row with IP, DNS and QID".into());
     }
-    Ok(out)
+    Ok(Report {
+        findings: out,
+        evidence,
+    })
 }
 
 /// Read a report file.
-pub fn load(path: &std::path::Path) -> Result<Vec<Finding>, String> {
+pub fn load(path: &std::path::Path) -> Result<Report, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     parse(&decode(&bytes)).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -177,7 +202,13 @@ mod tests {
 
     #[test]
     fn reads_the_synthetic_report() {
-        let f = parse(CSV).unwrap();
+        let rep = parse(CSV).unwrap();
+        assert!(exclude::plan_csv(&rep.evidence).is_ok());
+        let f = rep.findings;
+        let k = |q: u64| f.iter().find(|x| x.qid == q).unwrap().running_kernel;
+        assert_eq!(k(900007), Some(true));
+        assert_eq!(k(900016), Some(false));
+        assert_eq!(k(900001), None);
         assert!(f.len() > 10);
         let r = f.iter().find(|x| x.qid == 900002).unwrap();
         assert_eq!(r.dns, "host01.example.test");
@@ -203,11 +234,29 @@ mod tests {
     }
 
     #[test]
+    fn echoed_parameters_and_the_kernel_column_are_evidence() {
+        let head = "IP,DNS,OS,QID,Title,Severity,Vuln Status,First Detected";
+        let t = format!("\"filter_superseded_qids\",\"1\"\n\"arf_kernel_filter=1\"\n{head}\n");
+        let r = parse(&t).unwrap();
+        assert!(!r.evidence.kernel_column);
+        assert_eq!(
+            exclude::plan_csv(&r.evidence).unwrap().kernel,
+            exclude::KernelSignal::Source
+        );
+        // Without the echo the same rows are refused.
+        assert!(exclude::plan_csv(&parse(&format!("{head}\n")).unwrap().evidence).is_err());
+        let t = format!(
+            "{head},AFFECT_RUNNING_KERNEL\n192.0.2.1,h,Linux,900001,T,4,Active,2026-01-01,maybe\n"
+        );
+        assert!(parse(&t).unwrap_err().contains("line 2"));
+    }
+
+    #[test]
     fn windows_1252_fallback() {
         let mut b = b"IP,DNS,OS,QID,Title,Severity,Vuln Status,First Detected\n192.0.2.1,host01.example.test,Windows,900001,Caf".to_vec();
         b.push(0xE9);
         b.extend_from_slice(b" title,4,Active,2026-01-01\n");
-        let f = parse(&decode(&b)).unwrap();
+        let f = parse(&decode(&b)).unwrap().findings;
         assert_eq!(f[0].title, "Caf\u{e9} title");
         let bom = [b"\xEF\xBB\xBF".as_slice(), b"IP,DNS".as_slice()].concat();
         assert_eq!(decode(&bom), "IP,DNS");

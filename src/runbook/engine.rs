@@ -44,6 +44,9 @@ pub struct Finding {
     pub ars: String,
     pub acs: String,
     pub trurisk: String,
+    /// AFFECT_RUNNING_KERNEL: Some(true) running kernel, Some(false)
+    /// non-running kernel, None not kernel related or not reported.
+    pub running_kernel: Option<bool>,
 }
 
 impl Finding {

@@ -377,7 +377,7 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 | `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated). Hosts with any of the tags are included (see --tag-match) |
 | `--site <TAG|all>` | Site code, which is the Qualys asset tag name (repeatable, comma separated), or "all" for every site in sites.toml. One workbook per site |
 | `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
-| `--from-csv <FILE>` | Build from a Qualys scan report CSV export instead of the API. With --tag or --site, rows are kept by the Associated Tags column |
+| `--from-csv <FILE>` | Build from a Qualys CSV export instead of the API. The file must prove that superseded QIDs and non-running kernel findings are left out, or the run stops. With --tag or --site, rows are kept by the Associated Tags column |
 | `--sev <SEV[,SEV...]|3-5>` | Severities to include, 3 to 5 only: list or range (default 3-5) |
 | `--include-reopened` | Count Re-Opened findings in the workbook (default: listed but excluded) |
 | `--type <confirmed|potential|both>` | Detection type: confirmed (default), potential or both |
@@ -411,7 +411,7 @@ Examples:
   # Only severity 5, include Re-Opened findings, add ARS, ACS and TruRisk
   qualys runbook --site SITE-A --sev 5 --include-reopened --scores
 
-  # Offline: build from a Qualys scan report CSV export
+  # Offline: build from a Qualys CSV export
   qualys runbook --from-csv scan_report.csv --site SITE-A
 
   # Choose the file or folder; never overwrites unless --force

@@ -41,6 +41,18 @@
       "qids": 1
     }
   ],
+  "exclusions": {
+    "non_running_kernel": {
+      "applied": "at_source",
+      "evidence": "arf_kernel_filter=1 sent on every detection request",
+      "removed": null
+    },
+    "superseded": {
+      "applied": "at_source",
+      "evidence": "filter_superseded_qids=1 sent on every detection request",
+      "removed": null
+    }
+  },
   "headline": {
     "duplicates": 1,
     "flagged": 6,

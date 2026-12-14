@@ -290,6 +290,7 @@ Users group has write access]]></RESULTS>
             <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
             <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
             <TIMES_FOUND>3</TIMES_FOUND>
+            <AFFECT_RUNNING_KERNEL>1</AFFECT_RUNNING_KERNEL>
             <QDS severity="HIGH">80</QDS>
             
           </DETECTION>

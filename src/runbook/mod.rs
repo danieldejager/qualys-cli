@@ -2,16 +2,18 @@
 //!
 //! Hosts are selected by asset tag (`--tag`), by site (`--site`, where a site
 //! code is exactly the Qualys asset tag name) or read offline from a Qualys
-//! detailed scan report CSV (`--from-csv`). Every finding is classified by local
+//! CSV export (`--from-csv`). Every finding is classified by local
 //! rule files (see [conf]), then the workbook is built (see [sheet]), checked
 //! (see [qa]) and written (see [xlsx]). Only severity 3 to 5 is in scope.
-//! Superseded QIDs and findings on non-running kernels are always excluded
-//! on the API path (see [api]).
+//! Superseded QIDs and findings on non-running kernels never reach a
+//! workbook: the API path filters them at source, and a CSV must prove both
+//! exclusions or the run stops before anything is built (see [exclude]).
 
 pub mod api;
 pub mod conf;
 pub mod csvin;
 pub mod engine;
+pub mod exclude;
 pub mod qa;
 pub mod sheet;
 pub mod xlsx;
@@ -271,6 +273,8 @@ pub struct WorkbookDoc {
     pub qa: Vec<qa::Check>,
     pub notes: Vec<String>,
     pub truncated: Option<String>,
+    // Described on the type: a doc comment here would wrap the reference.
+    pub exclusions: exclude::Exclusions,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
@@ -315,7 +319,11 @@ fn counts(v: Vec<(String, usize, usize)>) -> Vec<CountRow> {
 }
 
 /// Headline and tables for one outcome (also the expected-numbers fixture).
-pub fn summarise(out: &engine::Outcome, cfg: &conf::RunbookConfig) -> WorkbookDoc {
+pub fn summarise(
+    out: &engine::Outcome,
+    cfg: &conf::RunbookConfig,
+    exclusions: exclude::Exclusions,
+) -> WorkbookDoc {
     let rows = &out.rows;
     let mut severities = counts(engine::count_by(rows, |r| {
         format!(
@@ -362,6 +370,7 @@ pub fn summarise(out: &engine::Outcome, cfg: &conf::RunbookConfig) -> WorkbookDo
         qa: Vec::new(),
         notes: Vec::new(),
         truncated: None,
+        exclusions,
     }
 }
 
@@ -408,6 +417,7 @@ pub fn build_one(
     source_text: &str,
     site: Option<conf::Site>,
     mut notes: Vec<String>,
+    exclusions: exclude::Exclusions,
     truncated: Option<String>,
 ) -> Result<Built, String> {
     let opts = Opts {
@@ -434,13 +444,14 @@ pub fn build_one(
         site,
         scores: job.scores,
         notes: notes.clone(),
+        exclusions: Some(exclusions.clone()),
     };
     let mut sheets = sheet::build(&out, cfg, &meta);
     let checks = qa::run(&out, &sheets, cfg, truncated.as_deref());
     sheet::append_qa(&mut sheets[0], &checks);
     let qa_failed = checks.iter().any(|c| !c.passed);
     let bytes = xlsx::render(&sheets, &cfg.programme)?;
-    let mut doc = summarise(&out, cfg);
+    let mut doc = summarise(&out, cfg, exclusions);
     doc.selector = label.to_string();
     doc.qa = checks;
     doc.notes = notes;
@@ -518,12 +529,16 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
     let mut builds: Vec<Built> = Vec::new();
     match &job.source {
         Source::Csv(path) => {
-            let all = csvin::load(path)?;
+            let report = csvin::load(path)?;
+            // Fail closed before anything is built: no override, and
+            // --allow-qa-fail does not apply.
+            let csv_plan = exclude::plan_csv(&report.evidence)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let all = report.findings;
             let file = path
                 .file_name()
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let note = "Offline CSV: superseded QIDs and non-running kernel findings are excluded only if the export was generated with those filters.".to_string();
             let sels: Vec<Option<&Selection>> = if job.selections.is_empty() {
                 vec![None]
             } else {
@@ -545,6 +560,7 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                         )
                     }
                 };
+                let (findings, exclusions) = exclude::apply_csv(findings, &csv_plan);
                 progress(&format!("Building workbook for {label} from {file}"));
                 let src = format!("CSV {file}");
                 match build_one(
@@ -554,7 +570,8 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                     &label,
                     &src,
                     site,
-                    vec![note.clone()],
+                    Vec::new(),
+                    exclusions,
                     None,
                 ) {
                     Ok(b) => builds.push(b),
@@ -614,14 +631,16 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                 if let Some(t) = &pulled.truncated {
                     progress(&format!("warning: {label}: data truncated: {t}"));
                 }
+                let (items, exclusions) = exclude::apply_api(pulled.items);
                 match build_one(
-                    pulled.items,
+                    items,
                     job,
                     &cfg,
                     &label,
                     &src,
                     site,
                     Vec::new(),
+                    exclusions,
                     pulled.truncated,
                 ) {
                     Ok(b) => builds.push(b),

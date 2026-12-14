@@ -13,6 +13,7 @@
 //!    filter_superseded_qids=1 drops QIDs superseded by another QID. Both are
 //!    documented on the Host List Detection page:
 //!    https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-assets/host_lists/host_detection.htm
+//!    AFFECT_RUNNING_KERNEL is read when present; see [super::exclude].
 //! 2. KnowledgeBase: POST {url}/api/2.0/fo/knowledge_base/vuln/ with
 //!    action=list, details=All, ids in batches of 100.
 //! 3. Only with --scores, Host List: POST {url}/api/2.0/fo/asset/host/ with
@@ -302,6 +303,11 @@ pub fn parse_detection(xml: &str) -> Result<Page<DetHost>, String> {
                         times_detected: child_text(d, "TIMES_FOUND"),
                         last_fixed: child_text(d, "LAST_FIXED_DATETIME"),
                         results: child_text(d, "RESULTS"),
+                        running_kernel: match child_text(d, "AFFECT_RUNNING_KERNEL").as_str() {
+                            "1" => Some(true),
+                            "0" => Some(false),
+                            _ => None,
+                        },
                         qds: qds
                             .and_then(|q| q.text())
                             .map(|t| t.trim().to_string())

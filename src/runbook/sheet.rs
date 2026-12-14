@@ -68,12 +68,16 @@ pub struct Meta {
     pub site: Option<Site>,
     pub scores: bool,
     pub notes: Vec<String>,
+    /// Superseded and non-running kernel exclusions for the Summary tab.
+    pub exclusions: Option<super::exclude::Exclusions>,
 }
 
 pub const HEADER_ROW: u32 = 3;
 pub const L_SERVERS: &str = "Servers with open findings";
 pub const L_QIDS: &str = "Distinct open vulnerabilities (QIDs)";
 pub const L_ACTIONS: &str = "Open findings (host-actions)";
+pub const L_EX_SUPERSEDED: &str = "Superseded QIDs excluded";
+pub const L_EX_KERNEL: &str = "Non-running kernel findings excluded";
 pub const T_SUMMARY: &str = "Summary";
 pub const T_WORKFLOW: &str = "Patching Workflow";
 pub const T_APP: &str = "Application Runbook";
@@ -516,6 +520,22 @@ impl<'a> Builder<'a> {
             s.n(r, 1, n, St::Body);
             s.merged(r, unit, St::Body, 2, 4);
             s.next += 1;
+        }
+        if let Some(x) = self.meta.exclusions.clone() {
+            for (label, e) in [
+                (L_EX_SUPERSEDED, &x.superseded),
+                (L_EX_KERNEL, &x.non_running_kernel),
+            ] {
+                let r = s.next;
+                let (value, unit) = e.cells();
+                s.s(r, 0, label, St::Body);
+                match e.removed {
+                    Some(n) => s.n(r, 1, n, St::Body),
+                    None => s.s(r, 1, &value, St::Body),
+                }
+                s.merged(r, &format!("{unit} ({})", e.evidence), St::Body, 2, 4);
+                s.next += 1;
+            }
         }
         if !rows.is_empty() {
             s.section("1.3 Ownership and method");

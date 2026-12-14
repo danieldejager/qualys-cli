@@ -55,6 +55,13 @@ fn exec(j: &Job, path: &Path, store: &MemStore) -> Executed {
     r
 }
 
+/// The synthetic CSV after the exclusions, as execute applies them.
+fn csv_rows() -> Vec<engine::Finding> {
+    let rep = csvin::load(Path::new(CSV)).unwrap();
+    let plan = exclude::plan_csv(&rep.evidence).unwrap();
+    exclude::apply_csv(rep.findings, &plan).0
+}
+
 type Book = Vec<(String, Vec<Vec<String>>)>;
 
 fn cell_text(d: &Data) -> String {
@@ -248,7 +255,7 @@ fn csv_path_gives_the_same_tab_contents_as_the_api_path() {
         .items
     };
     // The mocked API ignores the tag, so compare against the whole CSV.
-    let csv_findings = csvin::load(Path::new(CSV)).unwrap();
+    let csv_findings = csv_rows();
     let a = build_one(
         api_findings,
         &j,
@@ -257,6 +264,7 @@ fn csv_path_gives_the_same_tab_contents_as_the_api_path() {
         "parity",
         None,
         vec![],
+        exclude::apply_api(vec![]).1,
         None,
     )
     .unwrap();
@@ -268,6 +276,7 @@ fn csv_path_gives_the_same_tab_contents_as_the_api_path() {
         "parity",
         None,
         vec![],
+        exclude::apply_api(vec![]).1,
         None,
     )
     .unwrap();
@@ -416,6 +425,7 @@ fn zero_findings_is_success_with_a_summary_only_workbook() {
         "test",
         None,
         vec![],
+        exclude::apply_api(vec![]).1,
         None,
     )
     .unwrap();
@@ -560,7 +570,7 @@ fn type_both_is_accepted_and_all_is_an_alias() {
 fn truncated_results_fail_qa() {
     let (d, _path, _store) = setup();
     let cfg = conf::builtin();
-    let csv = csvin::load(Path::new(CSV)).unwrap();
+    let csv = csv_rows();
     let ok = build_one(
         csv.clone(),
         &job(d.path()),
@@ -569,6 +579,7 @@ fn truncated_results_fail_qa() {
         "t",
         None,
         vec![],
+        exclude::apply_api(vec![]).1,
         None,
     )
     .unwrap();
@@ -582,6 +593,7 @@ fn truncated_results_fail_qa() {
         "t",
         None,
         vec![],
+        exclude::apply_api(vec![]).1,
         Some("page cap of 100 reached".into()),
     )
     .unwrap();
@@ -762,4 +774,138 @@ fn auth_failure_stops_a_multi_site_run_at_once() {
     );
     // Other errors still save the rest (see site_all_saves_good_sites_and_reports_failed_ones).
     assert!(!api::is_auth_error("HTTP 500 from the API"));
+}
+
+fn csv_job(dir: &Path, csv: &Path) -> Job {
+    Job {
+        source: Source::Csv(csv.to_path_buf()),
+        selections: vec![Selection::Site("SITE-A".into())],
+        ..job(dir)
+    }
+}
+
+fn exec_err(j: &Job, path: &Path, store: &MemStore) -> String {
+    let env_fn = |_: &str| None;
+    let sleep = |_: Duration| {};
+    let env = Env {
+        config_path: path.to_path_buf(),
+        env: &env_fn,
+        store,
+        post: &fixture_post,
+        sleep: &sleep,
+    };
+    match execute(j, &env, &mut |_: &str| {}) {
+        Ok(_) => panic!("expected an error"),
+        Err(e) => e,
+    }
+}
+
+fn nothing_saved(dir: &Path) -> bool {
+    let out = dir.join("out");
+    !out.exists() || std::fs::read_dir(out).unwrap().count() == 0
+}
+
+#[test]
+fn csv_mode_removes_non_running_kernel_findings_and_keeps_running_ones() {
+    let (d, path, store) = setup();
+    let j = csv_job(d.path(), Path::new(CSV));
+    let ex = exec(&j, &path, &store);
+    let w = &ex.doc.workbooks[0];
+    let k = &w.exclusions.non_running_kernel;
+    assert_eq!(k.applied, exclude::Applied::InThisRun);
+    assert_eq!(k.removed, Some(1));
+    assert_eq!(w.exclusions.superseded.applied, exclude::Applied::AtSource);
+    assert_eq!(w.exclusions.superseded.removed, None);
+    crate::jsonschema::check_named("runbook", &serde_json::to_value(&ex.doc).unwrap()).unwrap();
+    let book = read_book(Path::new(w.output.as_ref().unwrap()));
+    let flat: Vec<String> = book
+        .iter()
+        .flat_map(|(_, r)| r.iter().flatten().cloned())
+        .collect();
+    assert!(!flat
+        .iter()
+        .any(|c| c.contains("900016") || c.contains("ELSA-2026-016")));
+    assert!(
+        flat.iter().any(|c| c.contains("ELSA-2026-007")),
+        "running kernel kept"
+    );
+    let summary = &book[0].1;
+    let row = |label: &str| {
+        summary
+            .iter()
+            .find(|r| r.first().map(String::as_str) == Some(label))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row(sheet::L_EX_KERNEL)[1], "1");
+    assert_eq!(row(sheet::L_EX_SUPERSEDED)[1], "at source");
+    // No leftover caveat note.
+    assert!(!w.notes.iter().any(|n| n.contains("only if the export")));
+}
+
+#[test]
+fn csv_without_the_superseded_echo_stops_and_saves_nothing() {
+    let (d, path, store) = setup();
+    let text = std::fs::read_to_string(CSV).unwrap();
+    let cut: String = text
+        .lines()
+        .filter(|l| !l.contains("filter_superseded_qids"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let f = d.path().join("no-superseded.csv");
+    std::fs::write(&f, cut).unwrap();
+    let mut j = csv_job(d.path(), &f);
+    j.allow_qa_fail = true;
+    let e = exec_err(&j, &path, &store);
+    assert!(
+        e.contains("filter_superseded_qids=1") && e.contains("no workbook"),
+        "{e}"
+    );
+    assert!(!e.contains("non-running kernels:"), "{e}");
+    assert!(nothing_saved(d.path()));
+}
+
+#[test]
+fn csv_without_the_kernel_column_stops_and_saves_nothing() {
+    let (d, path, store) = setup();
+    let text = std::fs::read_to_string(CSV).unwrap();
+    // arf_kernel_filter=4 alone keeps non-running kernel rows, so the column
+    // is needed.
+    let cut = text.replace(",\"Affect Running Kernel\"", "");
+    let f = d.path().join("no-kernel-column.csv");
+    std::fs::write(&f, cut).unwrap();
+    let mut j = csv_job(d.path(), &f);
+    j.allow_qa_fail = true;
+    let e = exec_err(&j, &path, &store);
+    assert!(
+        e.contains("Affect Running Kernel") && e.contains("arf_kernel_filter=1"),
+        "{e}"
+    );
+    assert!(e.contains("run without --from-csv"), "{e}");
+    assert!(nothing_saved(d.path()));
+    // With --site all as well: one error, no workbooks.
+    j.selections = vec![
+        Selection::Site("SITE-A".into()),
+        Selection::Site("SITE-B".into()),
+    ];
+    assert!(exec_err(&j, &path, &store).contains("Affect Running Kernel"));
+    assert!(nothing_saved(d.path()));
+}
+
+#[test]
+fn api_mode_reports_both_exclusions_as_applied_at_source() {
+    let (d, path, store) = setup();
+    let mut j = job(d.path());
+    j.selections = vec![Selection::Tags {
+        names: vec!["Web-Tier".into()],
+        match_mode: "any".into(),
+    }];
+    let ex = exec(&j, &path, &store);
+    let x = &ex.doc.workbooks[0].exclusions;
+    assert_eq!(x.superseded.applied, exclude::Applied::AtSource);
+    assert_eq!(x.non_running_kernel.applied, exclude::Applied::AtSource);
+    assert_eq!(x.non_running_kernel.removed, None);
+    let book = read_book(Path::new(ex.doc.workbooks[0].output.as_ref().unwrap()));
+    let flat: Vec<String> = book[0].1.iter().flatten().cloned().collect();
+    assert!(flat.iter().any(|c| c.contains("count not reported")));
 }
