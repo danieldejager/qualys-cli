@@ -225,6 +225,36 @@ pub struct RunbookDoc {
     pub command: String,
     pub source: String,
     pub workbooks: Vec<WorkbookDoc>,
+    /// Selections (sites or tags) that could not be built when several were
+    /// requested. The others are still saved; the exit code is 1.
+    pub failures: Vec<Failure>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+#[schemars(deny_unknown_fields)]
+pub struct Failure {
+    pub selector: String,
+    pub error: String,
+}
+
+/// With several selections, one failure is recorded and the run goes on.
+/// With one selection the error ends the run as before.
+fn record_failure(
+    many: bool,
+    label: &str,
+    e: String,
+    failures: &mut Vec<Failure>,
+    progress: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    if !many {
+        return Err(e);
+    }
+    progress(&format!("Failed: {label}: {e}"));
+    failures.push(Failure {
+        selector: label.to_string(),
+        error: e,
+    });
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -394,6 +424,7 @@ pub fn build_one(
             cfg.defaults_used.join(", ")
         ));
     }
+    notes.extend(cfg.warnings.iter().cloned());
     if let Some(t) = &truncated {
         notes.push(format!("Data truncated: {t}."));
     }
@@ -406,7 +437,7 @@ pub fn build_one(
         notes: notes.clone(),
     };
     let mut sheets = sheet::build(&out, cfg, &meta);
-    let checks = qa::run(&out, &sheets, cfg);
+    let checks = qa::run(&out, &sheets, cfg, truncated.as_deref());
     sheet::append_qa(&mut sheets[0], &checks);
     let qa_failed = checks.iter().any(|c| !c.passed);
     let bytes = xlsx::render(&sheets, &cfg.programme)?;
@@ -474,6 +505,11 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
         .clone()
         .unwrap_or_else(|| conf::default_rules_dir(&env.config_path));
     let cfg = conf::load(&config_dir, &rules_dir)?;
+    for w in &cfg.warnings {
+        progress(&format!("warning: {w}"));
+    }
+    let many = job.selections.len() > 1;
+    let mut failures: Vec<Failure> = Vec::new();
     let site_of = |code: &str| cfg.sites.iter().find(|s| s.tag == code).cloned();
     let mut docs = Vec::new();
     let mut qa_failed = false;
@@ -515,7 +551,7 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                 };
                 progress(&format!("Building workbook for {label} from {file}"));
                 let src = format!("CSV {file}");
-                builds.push(build_one(
+                match build_one(
                     findings,
                     job,
                     &cfg,
@@ -524,7 +560,10 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                     site,
                     vec![note.clone()],
                     None,
-                )?);
+                ) {
+                    Ok(b) => builds.push(b),
+                    Err(e) => record_failure(many, &label, e, &mut failures, progress)?,
+                }
             }
         }
         Source::Api => {
@@ -549,7 +588,14 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                         verbose: job.verbose,
                         progress: &mut *progress,
                     };
-                    api::pull(&mut c, &tags, &m, &opts, job.limit, job.scores)?
+                    api::pull(&mut c, &tags, &m, &opts, job.limit, job.scores)
+                };
+                let pulled = match pulled {
+                    Ok(p) => p,
+                    Err(e) => {
+                        record_failure(many, &label, e, &mut failures, progress)?;
+                        continue;
+                    }
                 };
                 let site = match sel {
                     Selection::Site(c) => site_of(c),
@@ -559,7 +605,7 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                 if let Some(t) = &pulled.truncated {
                     progress(&format!("warning: {label}: data truncated: {t}"));
                 }
-                builds.push(build_one(
+                match build_one(
                     pulled.items,
                     job,
                     &cfg,
@@ -568,7 +614,10 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                     site,
                     Vec::new(),
                     pulled.truncated,
-                )?);
+                ) {
+                    Ok(b) => builds.push(b),
+                    Err(e) => record_failure(many, &label, e, &mut failures, progress)?,
+                }
             }
         }
     }
@@ -577,9 +626,17 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
             qa_failed = true;
         }
         if !b.qa_failed || job.allow_qa_fail {
-            let p = save(job, &b)?;
-            progress(&format!("Wrote {}", p.display()));
-            b.doc.output = Some(p.display().to_string());
+            match save(job, &b) {
+                Ok(p) => {
+                    progress(&format!("Wrote {}", p.display()));
+                    b.doc.output = Some(p.display().to_string());
+                }
+                Err(e) => {
+                    let label = b.doc.selector.clone();
+                    record_failure(many, &label, e, &mut failures, progress)?;
+                    continue;
+                }
+            }
         } else {
             progress(&format!(
                 "QA failed for {}: workbook not saved",
@@ -596,6 +653,7 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                 Source::Csv(p) => format!("csv:{}", p.display()),
             },
             workbooks: docs,
+            failures,
         },
         qa_failed,
         password,
@@ -607,6 +665,8 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
 pub enum Exit {
     Ok,
     QaFailed,
+    /// At least one site or tag selection could not be built.
+    Failed,
 }
 
 /// CLI entry. Usage errors are prefixed "usage: " so the caller exits 2.
@@ -694,7 +754,14 @@ pub fn run(a: &Args, env: &Env, out: &mut dyn std::io::Write) -> Result<Exit, St
             }
         }
     }
-    Ok(if ex.qa_failed {
+    if !a.json {
+        for f in &ex.doc.failures {
+            writeln!(out, "{}: failed: {}", f.selector, f.error).map_err(w)?;
+        }
+    }
+    Ok(if !ex.doc.failures.is_empty() {
+        Exit::Failed
+    } else if ex.qa_failed {
         Exit::QaFailed
     } else {
         Exit::Ok

@@ -3,7 +3,7 @@
 //! 1. Host List Detection: POST {url}/api/2.0/fo/asset/host/vm/detection/
 //!    with action=list, output_format=XML, status=Active,New,Re-Opened
 //!    (Re-Opened is split off locally), severities (3 to 5 only),
-//!    show_igs=0, include_vuln_type (unless --type all),
+//!    show_igs=0, include_vuln_type (unless --type both),
 //!    filter_superseded_qids=1 and arf_kernel_filter=1 (always on),
 //!    show_tags=1, show_results=1, show_qds=1, show_qds_factors=1,
 //!    show_reopened_info=1, show_asset_id=1, truncation_limit and the tag
@@ -155,7 +155,7 @@ pub fn detection_form(
         ),
         ("show_igs", "0".into()),
     ];
-    if vtype != super::engine::VulnType::All {
+    if vtype != super::engine::VulnType::Both {
         form.push(("include_vuln_type", vtype.as_str().into()));
     }
     form.extend([
@@ -691,7 +691,7 @@ pub mod tests {
             &["Web-Tier".into(), "SITE-B".into()],
             "all",
             &[5],
-            VulnType::All,
+            VulnType::Both,
             50,
         );
         assert!(!form.iter().any(|(k, _)| *k == "include_vuln_type"));

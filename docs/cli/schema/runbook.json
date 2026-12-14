@@ -51,6 +51,22 @@
       ],
       "type": "object"
     },
+    "Failure": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "selector": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "selector"
+      ],
+      "type": "object"
+    },
     "Headline": {
       "additionalProperties": false,
       "properties": {
@@ -216,6 +232,13 @@
     "command": {
       "type": "string"
     },
+    "failures": {
+      "description": "Selections (sites or tags) that could not be built when several were requested. The others are still saved; the exit code is 1.",
+      "items": {
+        "$ref": "#/definitions/Failure"
+      },
+      "type": "array"
+    },
     "source": {
       "type": "string"
     },
@@ -228,6 +251,7 @@
   },
   "required": [
     "command",
+    "failures",
     "source",
     "workbooks"
   ],

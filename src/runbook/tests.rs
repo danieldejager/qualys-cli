@@ -530,3 +530,205 @@ fn fixtures_contain_only_documentation_addresses_and_example_names() {
         }
     }
 }
+
+#[test]
+fn type_both_is_accepted_and_all_is_an_alias() {
+    use engine::VulnType;
+    assert_eq!(VulnType::parse(Some("both")), Ok(VulnType::Both));
+    assert_eq!(VulnType::parse(Some("BOTH")), Ok(VulnType::Both));
+    assert_eq!(VulnType::parse(Some("all")), Ok(VulnType::Both));
+    assert_eq!(VulnType::Both.as_str(), "both");
+    let e = VulnType::parse(Some("ig")).unwrap_err();
+    assert!(e.contains("confirmed, potential or both"), "{e}");
+    let sites = conf::builtin().sites;
+    let j = plan(
+        &Args {
+            sites: vec!["SITE-A".into()],
+            vtype: Some("both".into()),
+            ..Default::default()
+        },
+        &sites,
+    )
+    .unwrap();
+    assert_eq!(j.vtype, VulnType::Both);
+    // Both sends no include_vuln_type, so confirmed and potential come back.
+    let form = api::detection_form(&["SITE-A".into()], "any", &[5, 4, 3], VulnType::Both, 1000);
+    assert!(!form.iter().any(|(k, _)| *k == "include_vuln_type"));
+}
+
+#[test]
+fn truncated_results_fail_qa() {
+    let (d, _path, _store) = setup();
+    let cfg = conf::builtin();
+    let csv = csvin::load(Path::new(CSV)).unwrap();
+    let ok = build_one(
+        csv.clone(),
+        &job(d.path()),
+        &cfg,
+        "SITE-A",
+        "t",
+        None,
+        vec![],
+        None,
+    )
+    .unwrap();
+    assert!(!ok.qa_failed);
+    assert!(ok.doc.qa.iter().any(|c| c.id == 15 && c.passed));
+    let cut = build_one(
+        csv,
+        &job(d.path()),
+        &cfg,
+        "SITE-A",
+        "t",
+        None,
+        vec![],
+        Some("page cap of 100 reached".into()),
+    )
+    .unwrap();
+    assert!(cut.qa_failed);
+    let c15 = cut.doc.qa.iter().find(|c| c.id == 15).unwrap();
+    assert!(!c15.passed && c15.detail.contains("page cap"), "{c15:?}");
+    let failed: Vec<u8> = cut
+        .doc
+        .qa
+        .iter()
+        .filter(|c| !c.passed)
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(failed, vec![15]);
+}
+
+#[test]
+fn site_all_saves_good_sites_and_reports_failed_ones() {
+    let (d, path, store) = setup();
+    let failing = |p: &str, s: &Settings, u: &str, pw: &str, f: &[(&str, &str)]| {
+        if f.iter()
+            .any(|(k, v)| *k == "tag_set_include" && *v == "SITE-B")
+        {
+            return Ok(api::Reply {
+                status: 500,
+                body: String::new(),
+                rate: crate::conntest::last_rate_headers(),
+            });
+        }
+        fixture_post(p, s, u, pw, f)
+    };
+    let env_fn = |_: &str| None;
+    let sleep = |_: Duration| {};
+    let env = Env {
+        config_path: path.clone(),
+        env: &env_fn,
+        store: &store,
+        post: &failing,
+        sleep: &sleep,
+    };
+    let a = Args {
+        sites: vec!["all".into()],
+        out_dir: Some(d.path().join("o")),
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    assert_eq!(run(&a, &env, &mut out).unwrap(), Exit::Failed);
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains("SITE-A:") && text.contains("Workbook: "),
+        "{text}"
+    );
+    assert!(text.contains("SITE-B: failed: "), "{text}");
+    assert!(!text.contains(PW));
+    let saved: Vec<_> = std::fs::read_dir(d.path().join("o")).unwrap().collect();
+    assert_eq!(saved.len(), 1);
+    // JSON lists the failure next to the saved workbook.
+    let mut out = Vec::new();
+    let a = Args { json: true, ..a };
+    assert_eq!(run(&a, &env, &mut out).unwrap(), Exit::Failed);
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["workbooks"].as_array().unwrap().len(), 1);
+    assert_eq!(v["failures"][0]["selector"], "SITE-B");
+    crate::jsonschema::check_named("runbook", &v).unwrap();
+    // A single selection still fails the whole run with the error.
+    let one = Args {
+        sites: vec!["SITE-B".into()],
+        out_dir: Some(d.path().join("o")),
+        ..Default::default()
+    };
+    assert!(run(&one, &env, &mut Vec::new()).is_err());
+}
+
+#[test]
+fn tab_names_cut_on_character_boundaries() {
+    use sheet::{tab_name, MAX_TAB_CHARS};
+    let long = "RunSheet-Ünïcödé Sërvér Ëdïtïön 2099 Ωmega";
+    let n = tab_name(long, &[]);
+    assert_eq!(n.chars().count(), MAX_TAB_CHARS);
+    assert!(long.starts_with(&n));
+    let emoji = "RunSheet-🖥️🖥️🖥️🖥️🖥️🖥️🖥️🖥️🖥️🖥️🖥️🖥️🖥️";
+    let e = tab_name(emoji, &[]);
+    assert!(e.encode_utf16().count() <= MAX_TAB_CHARS, "{e}");
+    assert!(emoji.starts_with(&e));
+    assert_eq!(tab_name("RunSheet-a/b:c*d?[e]", &[]), "RunSheet-abcde");
+    assert_eq!(tab_name("[]", &[]), "Sheet");
+    // Two groups that cut to the same name stay unique.
+    let first = tab_name(long, &[]);
+    let second = tab_name(long, std::slice::from_ref(&first));
+    assert_ne!(first, second);
+    assert!(second.ends_with("~2") && second.encode_utf16().count() <= MAX_TAB_CHARS);
+    // The workbook writer accepts them.
+    let sheets: Vec<sheet::Sheet> = [first, second, tab_name(emoji, &[])]
+        .iter()
+        .map(|n| sheet::Sheet::new(n, &[10.0], 0, &sheet::Meta::default(), "T", ""))
+        .collect();
+    xlsx::render(&sheets, &conf::builtin().programme).unwrap();
+}
+
+#[test]
+fn invalid_zero_day_regex_is_a_warning_not_an_error() {
+    let mut w = Vec::new();
+    assert!(conf::zero_day_regex("no vendor patch", &mut w).is_some());
+    assert!(conf::zero_day_regex("", &mut w).is_none());
+    assert!(w.is_empty());
+    assert!(conf::zero_day_regex("no patch (", &mut w).is_none());
+    assert_eq!(w.len(), 1);
+    assert!(
+        w[0].contains("zero_day_regex is not a valid pattern"),
+        "{}",
+        w[0]
+    );
+    // Through the loader and into the workbook notes.
+    let d = tempfile::tempdir().unwrap();
+    let rules = d.path().join("runbook");
+    std::fs::create_dir_all(&rules).unwrap();
+    let programme = conf::EXAMPLES
+        .iter()
+        .find(|(n, _)| *n == "programme.toml")
+        .unwrap()
+        .1;
+    let bad = programme
+        .lines()
+        .map(|l| {
+            if l.starts_with("zero_day_regex") {
+                "zero_day_regex = \"no patch ((\"".to_string()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(rules.join("programme.toml"), bad).unwrap();
+    let cfg = conf::load(d.path(), &rules).unwrap();
+    assert!(cfg.zero_day_re.is_none());
+    assert_eq!(cfg.warnings.len(), 1);
+    let b = build_one(
+        csvin::load(Path::new(CSV)).unwrap(),
+        &job(d.path()),
+        &cfg,
+        "SITE-A",
+        "t",
+        None,
+        vec![],
+        None,
+    )
+    .unwrap();
+    assert!(b.doc.notes.iter().any(|n| n.contains("zero_day_regex")));
+    assert!(!b.qa_failed, "{:?}", b.doc.qa);
+}

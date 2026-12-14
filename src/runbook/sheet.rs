@@ -55,6 +55,8 @@ pub struct Sheet {
     pub fit_width: bool,
     pub footer: String,
     pub next: u32,
+    /// Run sheets only: the OS group the tab covers (the name may be cut).
+    pub os_group: Option<String>,
 }
 
 /// Run facts shown on every tab.
@@ -100,6 +102,46 @@ pub fn tab_colour(idx: usize) -> u32 {
     let g = 0x40 + (n * 0x5B) % 0x90;
     let b = 0x40 + (n * 0x77 + 0x20) % 0x90;
     (r << 16) | (g << 8) | b
+}
+
+/// Excel sheet names: at most 31 characters (counted in UTF-16 units, as
+/// Excel does, so a character outside the BMP counts as two), none of
+/// [ ] : * ? / \.
+pub const MAX_TAB_CHARS: usize = 31;
+
+/// A valid, unique sheet name. Cuts on character boundaries (never inside
+/// a multibyte character) and adds "~2", "~3" when the cut name is taken.
+pub fn tab_name(wanted: &str, used: &[String]) -> String {
+    let clean: String = wanted
+        .chars()
+        .filter(|c| !"[]:*?/\\".contains(*c) && !c.is_control())
+        .collect();
+    let clean = if clean.trim().is_empty() {
+        "Sheet".to_string()
+    } else {
+        clean
+    };
+    let cut = |s: &str, n: usize| {
+        let mut used = 0;
+        s.chars()
+            .take_while(|c| {
+                used += c.len_utf16();
+                used <= n
+            })
+            .collect::<String>()
+    };
+    let taken = |n: &str| used.iter().any(|u| u.eq_ignore_ascii_case(n));
+    let first = cut(&clean, MAX_TAB_CHARS);
+    if !taken(&first) {
+        return first;
+    }
+    (2..)
+        .map(|i| {
+            let suffix = format!("~{i}");
+            format!("{}{suffix}", cut(&clean, MAX_TAB_CHARS - suffix.len()))
+        })
+        .find(|n| !taken(n))
+        .unwrap_or(first)
 }
 
 /// No en or em dashes, and CRLF normalised.
@@ -152,6 +194,7 @@ impl Sheet {
             fit_width: true,
             footer: String::new(),
             next: HEADER_ROW,
+            os_group: None,
         };
         let last = s.last_col();
         s.merged(0, title, St::Title, 0, last);
@@ -342,6 +385,7 @@ pub struct Builder<'a> {
     pub meta: &'a Meta,
     pub master: Vec<QidAgg>,
     idx: usize,
+    names: Vec<String>,
 }
 
 impl<'a> Builder<'a> {
@@ -352,13 +396,19 @@ impl<'a> Builder<'a> {
             cfg,
             meta,
             idx: 0,
+            names: Vec::new(),
         }
     }
 
     fn sheet(&mut self, name: &str, widths: &[f64], title: &str, extra: &str) -> Sheet {
         let s = Sheet::new(name, widths, self.idx, self.meta, title, extra);
         self.idx += 1;
+        self.names.push(name.to_string());
         s
+    }
+
+    fn used_names(&self) -> Vec<String> {
+        self.names.clone()
     }
 
     fn rows(&self) -> &[Row] {
@@ -658,15 +708,14 @@ impl<'a> Builder<'a> {
 
     fn runsheet(&mut self, group: &str) -> Sheet {
         let rows = self.out.rows.clone();
-        let mut name = format!("{RUNSHEET}{group}");
-        name.retain(|c| !"[]:*?/\\".contains(c));
-        name.truncate(31);
+        let name = tab_name(&format!("{RUNSHEET}{group}"), &self.used_names());
         let mut s = self.sheet(
             &name,
             &[10.0, 54.0, 80.0, 20.0],
             &format!("Run Sheet: {group}"),
             "",
         );
+        s.os_group = Some(group.to_string());
         let in_group: Vec<usize> = (0..rows.len())
             .filter(|i| rows[*i].os_group == group)
             .collect();

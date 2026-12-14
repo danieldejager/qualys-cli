@@ -371,6 +371,9 @@ pub fn summary_lines(ex: &runbook::Executed) -> Vec<String> {
             out.push("Workbook not saved: a QA check failed".into());
         }
     }
+    for f in &ex.doc.failures {
+        out.push(format!("Failed: {}: {}", f.selector, f.error));
+    }
     out
 }
 

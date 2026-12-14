@@ -1134,7 +1134,7 @@ fn run_runbook(r: RunbookCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
     };
     match runbook::run(&args, &renv, &mut io::stdout()) {
         Ok(runbook::Exit::Ok) => ExitCode::SUCCESS,
-        Ok(runbook::Exit::QaFailed) => ExitCode::FAILURE,
+        Ok(runbook::Exit::QaFailed | runbook::Exit::Failed) => ExitCode::FAILURE,
         Err(e) => match e.strip_prefix("usage: ") {
             Some(m) => usage(json, m),
             None => fail(json, &e),

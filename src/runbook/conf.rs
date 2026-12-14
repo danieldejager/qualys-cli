@@ -658,10 +658,6 @@ pub fn parse_programme(text: &str, label: &str) -> Result<Programme, String> {
             return Err(format!("{label}: invalid colour '{c}': use six hex digits"));
         }
     }
-    if !p.zero_day_regex.is_empty() {
-        Regex::new(&p.zero_day_regex)
-            .map_err(|e| format!("{label}: invalid zero_day_regex: {e}"))?;
-    }
     p.phase.sort_by_key(|ph| ph.order);
     Ok(p)
 }
@@ -733,6 +729,8 @@ pub struct RunbookConfig {
     pub programme: Programme,
     pub hosts: Hosts,
     pub zero_day_re: Option<Regex>,
+    /// Problems that do not stop the run, shown as warnings and workbook notes.
+    pub warnings: Vec<String>,
     /// Rule files that were missing, so the built-in example was used.
     pub defaults_used: Vec<String>,
 }
@@ -787,11 +785,8 @@ pub fn load(config_dir: &Path, rules_dir: &Path) -> Result<RunbookConfig, String
             }
         }
     }
-    let zero_day_re = if programme.zero_day_regex.is_empty() {
-        None
-    } else {
-        Regex::new(&format!("(?i){}", programme.zero_day_regex)).ok()
-    };
+    let mut warnings = Vec::new();
+    let zero_day_re = zero_day_regex(&programme.zero_day_regex, &mut warnings);
     Ok(RunbookConfig {
         rules_dir: rules_dir.to_path_buf(),
         sites,
@@ -803,7 +798,35 @@ pub fn load(config_dir: &Path, rules_dir: &Path) -> Result<RunbookConfig, String
         hosts,
         zero_day_re,
         defaults_used: used,
+        warnings,
     })
+}
+
+/// Compile programme.toml zero_day_regex (case insensitive). An invalid
+/// pattern is a warning, not an error: zero-day detection then uses only the
+/// Qualys No_Patch threat indicator.
+pub fn zero_day_regex(pattern: &str, warnings: &mut Vec<String>) -> Option<Regex> {
+    if pattern.trim().is_empty() {
+        return None;
+    }
+    match Regex::new(&format!("(?i){pattern}")) {
+        Ok(re) => Some(re),
+        Err(e) => {
+            let msg = e.to_string();
+            let reason = msg
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("invalid pattern")
+                .trim()
+                .trim_start_matches("error: ")
+                .to_string();
+            warnings.push(format!(
+                "programme.toml zero_day_regex is not a valid pattern ({reason}); zero-day matching on solution text is off, only the No_Patch threat indicator is used."
+            ));
+            None
+        }
+    }
 }
 
 /// The built-in examples, parsed, for tests.

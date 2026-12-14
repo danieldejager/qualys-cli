@@ -74,7 +74,7 @@ fn command_patterns(cfg: &RunbookConfig) -> Vec<Regex> {
         .collect()
 }
 
-pub const NAMES: [&str; 14] = [
+pub const NAMES: [&str; 15] = [
     "Summary host-actions equal open rows",
     "Distinct QIDs equal Master rows",
     "Category and owner x method totals",
@@ -89,9 +89,17 @@ pub const NAMES: [&str; 14] = [
     "No en or em dashes",
     "Unconfirmed role names are italic",
     "Sheet settings",
+    "Results complete (no page or host limit reached)",
 ];
 
-pub fn run(out: &Outcome, sheets: &[Sheet], cfg: &RunbookConfig) -> Vec<Check> {
+/// Run every check. truncated is set when the pull stopped at the page or
+/// host limit, so the workbook would be missing findings.
+pub fn run(
+    out: &Outcome,
+    sheets: &[Sheet],
+    cfg: &RunbookConfig,
+    truncated: Option<&str>,
+) -> Vec<Check> {
     let total = out.rows.len();
     let empty = total == 0;
     let mut v = Vec::new();
@@ -160,15 +168,14 @@ pub fn run(out: &Outcome, sheets: &[Sheet], cfg: &RunbookConfig) -> Vec<Check> {
 
     // 5
     let mut p = Vec::new();
-    for s in sheets
-        .iter()
-        .filter(|s| s.name.starts_with(sheet::RUNSHEET))
-    {
-        let group = &s.name[sheet::RUNSHEET.len()..];
+    for s in sheets.iter() {
+        let Some(group) = s.os_group.as_deref() else {
+            continue;
+        };
         let want = out
             .rows
             .iter()
-            .filter(|r| r.os_group.starts_with(group) && r.owner != APP_TEAM)
+            .filter(|r| r.os_group == group && r.owner != APP_TEAM)
             .count();
         let got: usize = header_after(s, "D Advisory inventory")
             .map(|h| {
@@ -346,6 +353,15 @@ pub fn run(out: &Outcome, sheets: &[Sheet], cfg: &RunbookConfig) -> Vec<Check> {
         p.push("tab colours repeat".into());
     }
     v.push(check(14, NAMES[13], p));
+
+    // 15
+    let p = match truncated {
+        Some(t) => vec![format!(
+            "data truncated ({t}); narrow the selection or raise --limit and run again"
+        )],
+        None => Vec::new(),
+    };
+    v.push(check(15, NAMES[14], p));
     v
 }
 
@@ -391,10 +407,10 @@ mod tests {
             ..Default::default()
         };
         let mut sheets = build_sheets(&out, &cfg, &meta);
-        let qa = run(&out, &sheets, &cfg);
+        let qa = run(&out, &sheets, &cfg, None);
         let failed: Vec<&Check> = qa.iter().filter(|c| !c.passed).collect();
         assert!(failed.is_empty(), "{failed:#?}");
-        assert_eq!(qa.len(), 14);
+        assert_eq!(qa.len(), 15);
         // Tamper: a severity cell with the wrong label, an invented command,
         // a dash and a lost freeze pane.
         let m = sheets
@@ -420,7 +436,7 @@ mod tests {
             v: V::S("a \u{2014} b TODO".into()),
             st: St::Body,
         });
-        let qa = run(&out, &sheets, &cfg);
+        let qa = run(&out, &sheets, &cfg, None);
         let failed: Vec<u8> = qa.iter().filter(|c| !c.passed).map(|c| c.id).collect();
         assert_eq!(failed, vec![8, 10, 11, 12, 14]);
     }

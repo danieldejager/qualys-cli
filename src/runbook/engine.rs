@@ -61,7 +61,8 @@ impl Finding {
 pub enum VulnType {
     Confirmed,
     Potential,
-    All,
+    /// Confirmed and potential (--type both; "all" is accepted as an alias).
+    Both,
 }
 
 impl VulnType {
@@ -74,9 +75,9 @@ impl VulnType {
         {
             "confirmed" => Ok(VulnType::Confirmed),
             "potential" => Ok(VulnType::Potential),
-            "all" => Ok(VulnType::All),
+            "both" | "all" => Ok(VulnType::Both),
             o => Err(format!(
-                "invalid --type '{o}': use confirmed, potential or all"
+                "invalid --type '{o}': use confirmed, potential or both"
             )),
         }
     }
@@ -84,7 +85,7 @@ impl VulnType {
         match self {
             VulnType::Confirmed => "confirmed",
             VulnType::Potential => "potential",
-            VulnType::All => "all",
+            VulnType::Both => "both",
         }
     }
     fn keeps(self, vtype: &str) -> bool {
@@ -92,7 +93,7 @@ impl VulnType {
         match self {
             VulnType::Confirmed => v == "confirmed" || v.is_empty(),
             VulnType::Potential => v == "potential",
-            VulnType::All => v != "ig",
+            VulnType::Both => v != "ig",
         }
     }
 }

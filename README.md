@@ -267,7 +267,7 @@ qualys runbook --site SITE-A --json
 A site code is exactly the Qualys asset tag name. There is no mapping layer.
 
 - `--site SITE-A` selects hosts carrying the tag `SITE-A`, exactly like `--tag SITE-A`, and also labels the workbook and its file name with the site. `--site` is repeatable and comma separated; each site gets its own workbook. A site does not have to be listed in `sites.toml`.
-- `--site all` writes one workbook per site listed in `sites.toml`.
+- `--site all` writes one workbook per site listed in `sites.toml`. If a site fails (for example an API error), the other sites are still saved, the failed sites are reported (and listed under `failures` with `--json`), and the command exits 1.
 - `--tag` is repeatable and comma separated and builds one workbook for all hosts with any of the tags (`--tag-match all` for hosts with every tag).
 - `--site` and `--tag` cannot be combined.
 
@@ -277,7 +277,7 @@ The request sends `use_tags=1`, `tag_set_by=name`, `tag_include_selector=any` (o
 
 - Severity 3 to 5 only (Serious, Critical, Urgent). `--sev` narrows it (`5`, `4,5`, `4-5`); anything below 3 is rejected. Nothing lower is fetched or written.
 - Statuses New and Active. Re-Opened findings are counted and listed in their own section of the Master Run Sheet but excluded from the totals; `--include-reopened` counts them.
-- Confirmed vulnerabilities by default (`--type potential` or `both`).
+- Confirmed vulnerabilities by default (`--type potential`, or `--type both` for confirmed and potential; `all` is accepted as an alias for `both`).
 - Two exclusions are always on: `filter_superseded_qids=1` removes QIDs superseded by another QID, and `arf_kernel_filter=1` removes kernel vulnerabilities found on non-running Linux kernels. Both parameters are documented on the Qualys [Host List Detection](https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-assets/host_lists/host_detection.htm) API page.
 - Duplicate rows (same host and QID) are dropped and counted.
 
@@ -333,7 +333,7 @@ All decisions live in local files in the rules folder (default `runbook/` beside
 | `eol.toml` | End-of-life decisions by product regex: owner, decision, target and compensating control |
 | `commands.toml` | The only commands allowed in run sheets, per OS group (matched on the host OS), with stage and status. Anything without a configured command shows `NO VERIFIED COMMAND - owner to confirm` |
 | `registry.toml` | Configuration change blocks for specific QIDs: current and target state, check, back up, audit, apply, verify, rollback and caution |
-| `programme.toml` | Document reference, footer, severity labels, palette, fonts, phase definitions, governance roles, lifecycle notes and product family notes |
+| `programme.toml` | Document reference, footer, severity labels, palette, fonts, zero-day text pattern, phase definitions, governance roles, lifecycle notes and product family notes. An invalid zero-day pattern is reported as a warning and in the workbook notes, and zero-day matching then uses only the Qualys No_Patch threat indicator |
 | `hosts.toml` | Confirmed OT hosts (never inferred) and per-host ring and role. Hosts with no ring get a proposed ring from hostname tokens |
 
 ### The workbook
@@ -355,7 +355,7 @@ Every tab has a title and subtitle, headers on row 4 with frozen panes, landscap
 
 ### QA checks
 
-Fourteen checks run on the workbook model before it is saved: totals match across Summary, phases, OS run sheets, team tabs and pivot; severity fills match their labels; no OT host in a registry affected list; every command comes from the rule files and carries a status; no placeholder text other than the two approved markers; no en or em dashes; unconfirmed role names are italic; and every sheet has its freeze panes, tab colour, footer, landscape and fit-to-width settings. If a check fails, the workbook is not saved and the command exits 1, unless `--allow-qa-fail` is given.
+Fifteen checks run on the workbook model before it is saved: totals match across Summary, phases, OS run sheets, team tabs and pivot; severity fills match their labels; no OT host in a registry affected list; every command comes from the rule files and carries a status; no placeholder text other than the two approved markers; no en or em dashes; unconfirmed role names are italic; every sheet has its freeze panes, tab colour, footer, landscape and fit-to-width settings; and the results are complete, so a run cut short at the page or host limit fails QA. If a check fails, the workbook is not saved and the command exits 1, unless `--allow-qa-fail` is given.
 
 ### API calls and limits
 
