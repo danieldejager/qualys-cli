@@ -1,17 +1,16 @@
 //! `qualys runbook`: build an Excel patch remediation programme workbook.
 //!
 //! Hosts are selected by asset tag (`--tag`), by site (`--site`, where a site
-//! code is exactly the Qualys asset tag name) or read offline from a Qualys
-//! CSV export (`--from-csv`). Every finding is classified by local
+//! code is exactly the Qualys asset tag name), and pulled from the Qualys
+//! API (v1 has no offline input). Every finding is classified by local
 //! rule files (see [conf]), then the workbook is built (see [sheet]), checked
 //! (see [qa]) and written (see [xlsx]). Only severity 3 to 5 is in scope.
 //! Superseded QIDs and findings on non-running kernels never reach a
-//! workbook: the API path filters them at source, and a CSV must prove both
-//! exclusions or the run stops before anything is built (see [exclude]).
+//! workbook: every detection request filters them at source, and any row
+//! still marked AFFECT_RUNNING_KERNEL=0 is dropped (see [exclude]).
 
 pub mod api;
 pub mod conf;
-pub mod csvin;
 pub mod engine;
 pub mod exclude;
 pub mod qa;
@@ -53,18 +52,10 @@ impl Selection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Source {
-    Api,
-    Csv(PathBuf),
-}
-
 /// One validated run: the CLI and the TUI both build this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     pub profile: Option<String>,
-    pub source: Source,
-    /// Empty with a CSV source means every row in the file.
     pub selections: Vec<Selection>,
     pub sevs: Vec<u8>,
     pub include_reopened: bool,
@@ -86,7 +77,6 @@ impl Default for Job {
     fn default() -> Self {
         Job {
             profile: None,
-            source: Source::Api,
             selections: Vec::new(),
             sevs: vec![5, 4, 3],
             include_reopened: false,
@@ -111,7 +101,6 @@ pub struct Args {
     pub profile: Option<String>,
     pub tags: Vec<String>,
     pub sites: Vec<String>,
-    pub from_csv: Option<PathBuf>,
     pub tag_match: Option<String>,
     pub sev: Option<String>,
     pub include_reopened: bool,
@@ -136,10 +125,8 @@ pub fn plan(a: &Args, sites: &[conf::Site]) -> Result<Job, String> {
     if !a.tags.is_empty() && !a.sites.is_empty() {
         return Err("use --tag or --site, not both".into());
     }
-    if a.tags.is_empty() && a.sites.is_empty() && a.from_csv.is_none() {
-        return Err(
-            "one of --tag <NAME>, --site <CODE|all> or --from-csv <FILE> is required".into(),
-        );
+    if a.tags.is_empty() && a.sites.is_empty() {
+        return Err("one of --tag <NAME> or --site <CODE|all> is required".into());
     }
     if a.tag_match.is_some() && a.tags.is_empty() {
         return Err("--tag-match needs at least one --tag".into());
@@ -179,7 +166,6 @@ pub fn plan(a: &Args, sites: &[conf::Site]) -> Result<Job, String> {
     }
     Ok(Job {
         profile: a.profile.clone(),
-        source: a.from_csv.clone().map(Source::Csv).unwrap_or(Source::Api),
         selections,
         sevs: engine::parse_sev(a.sev.as_deref())?,
         include_reopened: a.include_reopened,
@@ -520,132 +506,75 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
     let site_of = |code: &str| cfg.sites.iter().find(|s| s.tag == code).cloned();
     let mut docs = Vec::new();
     let mut qa_failed = false;
-    let mut password = String::new();
+    let password: String;
     let opts = Opts {
         sevs: job.sevs.clone(),
         include_reopened: job.include_reopened,
         vtype: job.vtype,
     };
     let mut builds: Vec<Built> = Vec::new();
-    match &job.source {
-        Source::Csv(path) => {
-            let report = csvin::load(path)?;
-            // Fail closed before anything is built: no override, and
-            // --allow-qa-fail does not apply.
-            let csv_plan = exclude::plan_csv(&report.evidence)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let all = report.findings;
-            let file = path
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let sels: Vec<Option<&Selection>> = if job.selections.is_empty() {
-                vec![None]
-            } else {
-                job.selections.iter().map(Some).collect()
+    {
+        let (settings, username, pw): (Settings, String, String) =
+            crate::kb::credentials(job.profile.as_deref(), &env.config_path, env.env, env.store)?;
+        password = pw.clone();
+        for (i, sel) in job.selections.iter().enumerate() {
+            let (tags, m) = sel.tags();
+            let label = sel.label();
+            progress(&format!("Pulling detections for {label}"));
+            let pulled = {
+                let mut c = api::Client {
+                    post: env.post,
+                    sleep: env.sleep,
+                    settings: &settings,
+                    username: &username,
+                    password: &pw,
+                    verbose: job.verbose,
+                    progress: &mut *progress,
+                };
+                api::pull(&mut c, &tags, &m, &opts, job.limit, job.scores)
             };
-            for sel in sels {
-                let (findings, label, site) = match sel {
-                    None => (all.clone(), "csv".to_string(), None),
-                    Some(s) => {
-                        let (tags, m) = s.tags();
-                        let site = match s {
-                            Selection::Site(c) => site_of(c),
-                            _ => None,
-                        };
-                        (
-                            csvin::filter_tags(all.clone(), &tags, m == "all"),
-                            s.label(),
-                            site,
-                        )
+            let pulled = match pulled {
+                Ok(p) => p,
+                Err(e) if api::is_auth_error(&e) => {
+                    // Stop at once: retrying the other selections with the
+                    // same credentials could lock the account.
+                    record_failure(many, &label, e, &mut failures, progress)?;
+                    for rest in &job.selections[i + 1..] {
+                        failures.push(Failure {
+                            selector: rest.label(),
+                            error: "not attempted: run stopped after an authentication failure"
+                                .into(),
+                        });
                     }
-                };
-                let (findings, exclusions) = exclude::apply_csv(findings, &csv_plan);
-                progress(&format!("Building workbook for {label} from {file}"));
-                let src = format!("CSV {file}");
-                match build_one(
-                    findings,
-                    job,
-                    &cfg,
-                    &label,
-                    &src,
-                    site,
-                    Vec::new(),
-                    exclusions,
-                    None,
-                ) {
-                    Ok(b) => builds.push(b),
-                    Err(e) => record_failure(many, &label, e, &mut failures, progress)?,
+                    break;
                 }
+                Err(e) => {
+                    record_failure(many, &label, e, &mut failures, progress)?;
+                    continue;
+                }
+            };
+            let site = match sel {
+                Selection::Site(c) => site_of(c),
+                _ => None,
+            };
+            let src = format!("Qualys API, tags {} ({m})", tags.join(", "));
+            if let Some(t) = &pulled.truncated {
+                progress(&format!("warning: {label}: data truncated: {t}"));
             }
-        }
-        Source::Api => {
-            let (settings, username, pw): (Settings, String, String) = crate::kb::credentials(
-                job.profile.as_deref(),
-                &env.config_path,
-                env.env,
-                env.store,
-            )?;
-            password = pw.clone();
-            for (i, sel) in job.selections.iter().enumerate() {
-                let (tags, m) = sel.tags();
-                let label = sel.label();
-                progress(&format!("Pulling detections for {label}"));
-                let pulled = {
-                    let mut c = api::Client {
-                        post: env.post,
-                        sleep: env.sleep,
-                        settings: &settings,
-                        username: &username,
-                        password: &pw,
-                        verbose: job.verbose,
-                        progress: &mut *progress,
-                    };
-                    api::pull(&mut c, &tags, &m, &opts, job.limit, job.scores)
-                };
-                let pulled = match pulled {
-                    Ok(p) => p,
-                    Err(e) if api::is_auth_error(&e) => {
-                        // Stop at once: retrying the other selections with the
-                        // same credentials could lock the account.
-                        record_failure(many, &label, e, &mut failures, progress)?;
-                        for rest in &job.selections[i + 1..] {
-                            failures.push(Failure {
-                                selector: rest.label(),
-                                error: "not attempted: run stopped after an authentication failure"
-                                    .into(),
-                            });
-                        }
-                        break;
-                    }
-                    Err(e) => {
-                        record_failure(many, &label, e, &mut failures, progress)?;
-                        continue;
-                    }
-                };
-                let site = match sel {
-                    Selection::Site(c) => site_of(c),
-                    _ => None,
-                };
-                let src = format!("Qualys API, tags {} ({m})", tags.join(", "));
-                if let Some(t) = &pulled.truncated {
-                    progress(&format!("warning: {label}: data truncated: {t}"));
-                }
-                let (items, exclusions) = exclude::apply_api(pulled.items);
-                match build_one(
-                    items,
-                    job,
-                    &cfg,
-                    &label,
-                    &src,
-                    site,
-                    Vec::new(),
-                    exclusions,
-                    pulled.truncated,
-                ) {
-                    Ok(b) => builds.push(b),
-                    Err(e) => record_failure(many, &label, e, &mut failures, progress)?,
-                }
+            let exclusions = exclude::for_api(pulled.dropped_non_running);
+            match build_one(
+                pulled.items,
+                job,
+                &cfg,
+                &label,
+                &src,
+                site,
+                Vec::new(),
+                exclusions,
+                pulled.truncated,
+            ) {
+                Ok(b) => builds.push(b),
+                Err(e) => record_failure(many, &label, e, &mut failures, progress)?,
             }
         }
     }
@@ -676,10 +605,7 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
     Ok(Executed {
         doc: RunbookDoc {
             command: "runbook".into(),
-            source: match &job.source {
-                Source::Api => "api".into(),
-                Source::Csv(p) => format!("csv:{}", p.display()),
-            },
+            source: "api".into(),
             workbooks: docs,
             failures,
         },

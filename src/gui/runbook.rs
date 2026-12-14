@@ -42,18 +42,16 @@ pub enum Field {
     Pick,
     Site,
     Tags,
-    Csv,
     Severity,
     Reopened,
     Scores,
     OutDir,
 }
 
-pub const FIELDS: [Field; 8] = [
+pub const FIELDS: [Field; 7] = [
     Field::Pick,
     Field::Site,
     Field::Tags,
-    Field::Csv,
     Field::Severity,
     Field::Reopened,
     Field::Scores,
@@ -66,7 +64,6 @@ impl Field {
             Field::Pick => "Build for",
             Field::Site => "Site",
             Field::Tags => "Tags",
-            Field::Csv => "CSV file",
             Field::Severity => "Severity",
             Field::Reopened => "Re-Opened",
             Field::Scores => "Scores",
@@ -74,7 +71,7 @@ impl Field {
         }
     }
     pub fn is_text(self) -> bool {
-        matches!(self, Field::Tags | Field::Csv | Field::OutDir)
+        matches!(self, Field::Tags | Field::OutDir)
     }
 }
 
@@ -99,7 +96,6 @@ pub struct Form {
     pub pick: Pick,
     pub site_sel: usize,
     pub tags: String,
-    pub csv: String,
     pub severity: usize,
     pub include_reopened: bool,
     pub scores: bool,
@@ -136,7 +132,6 @@ impl Form {
             pick,
             site_sel: 0,
             tags: String::new(),
-            csv: String::new(),
             severity: 0,
             include_reopened: false,
             scores: false,
@@ -171,13 +166,6 @@ impl Form {
                     "(not used)".into()
                 }
             }
-            Field::Csv => {
-                if self.csv.is_empty() {
-                    "(none: Qualys API)".into()
-                } else {
-                    self.csv.clone()
-                }
-            }
             Field::Severity => format!("< {} >", SEVERITIES[self.severity]),
             Field::Reopened => format!("{} include Re-Opened findings", on(self.include_reopened)),
             Field::Scores => format!("{} add ARS, ACS and TruRisk", on(self.scores)),
@@ -206,9 +194,6 @@ impl Form {
                 }
             }
         }
-        if !self.csv.trim().is_empty() {
-            a.from_csv = Some(PathBuf::from(self.csv.trim()));
-        }
         if !self.out_dir.trim().is_empty() {
             a.out_dir = Some(PathBuf::from(self.out_dir.trim()));
         }
@@ -218,7 +203,6 @@ impl Form {
     fn text_mut(&mut self) -> Option<&mut String> {
         match self.field() {
             Field::Tags if self.pick == Pick::Tags => Some(&mut self.tags),
-            Field::Csv => Some(&mut self.csv),
             Field::OutDir => Some(&mut self.out_dir),
             _ => None,
         }
@@ -444,7 +428,6 @@ mod tests {
         keys(
             &mut f,
             &[
-                KeyCode::Down,
                 KeyCode::Down,
                 KeyCode::Right,
                 KeyCode::Down,

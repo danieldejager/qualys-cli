@@ -44,8 +44,8 @@
   "exclusions": {
     "non_running_kernel": {
       "applied": "at_source",
-      "evidence": "arf_kernel_filter=1 sent on every detection request",
-      "removed": null
+      "evidence": "arf_kernel_filter=1 sent on every detection request; rows still marked AFFECT_RUNNING_KERNEL=0 removed",
+      "removed": 0
     },
     "superseded": {
       "applied": "at_source",

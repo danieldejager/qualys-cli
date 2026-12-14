@@ -1515,7 +1515,6 @@ dependencies = [
  "crossterm",
  "csv",
  "directories",
- "encoding_rs",
  "keyring",
  "ratatui",
  "regex",

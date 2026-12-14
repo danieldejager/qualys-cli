@@ -1,6 +1,6 @@
 //! The rules-driven pipeline: open set, de-duplication, classification,
 //! OS group, ring, OT gate, reboot and phase. Pure functions over the
-//! internal model, so the API path and the CSV path give the same result.
+//! internal model, built from the API pull.
 
 use super::conf::{Reboot, RunbookConfig, PROPOSED};
 use std::collections::{BTreeMap, BTreeSet, HashSet};

@@ -11,13 +11,6 @@
             "at_source"
           ],
           "type": "string"
-        },
-        {
-          "description": "This run removed the rows it was given, and counted them.",
-          "enum": [
-            "in_this_run"
-          ],
-          "type": "string"
         }
       ]
     },
@@ -78,11 +71,11 @@
           "$ref": "#/definitions/Applied"
         },
         "evidence": {
-          "description": "What proves the exclusion.",
+          "description": "What keeps the rows out.",
           "type": "string"
         },
         "removed": {
-          "description": "Rows removed by this run; null when applied at source only, because Qualys does not report the count.",
+          "description": "Rows this run removed after the response arrived; null when there is no per-row signal to check (superseded QIDs).",
           "format": "uint",
           "minimum": 0.0,
           "type": [

@@ -13,7 +13,8 @@
 //!    filter_superseded_qids=1 drops QIDs superseded by another QID. Both are
 //!    documented on the Host List Detection page:
 //!    https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-assets/host_lists/host_detection.htm
-//!    AFFECT_RUNNING_KERNEL is read when present; see [super::exclude].
+//!    Any detection still marked AFFECT_RUNNING_KERNEL=0 is dropped and
+//!    counted; see [super::exclude].
 //! 2. KnowledgeBase: POST {url}/api/2.0/fo/knowledge_base/vuln/ with
 //!    action=list, details=All, ids in batches of 100.
 //! 3. Only with --scores, Host List: POST {url}/api/2.0/fo/asset/host/ with
@@ -471,6 +472,9 @@ pub fn parse_host_list(xml: &str) -> Result<Page<Scores>, String> {
 pub struct Pulled<T> {
     pub items: Vec<T>,
     pub truncated: Option<String>,
+    /// Detections dropped because they still came back with
+    /// AFFECT_RUNNING_KERNEL=0 (see [super::exclude]).
+    pub dropped_non_running: usize,
 }
 
 fn paginate<T>(
@@ -534,7 +538,11 @@ fn paginate<T>(
         }
     }
     items.truncate(MAX_HOSTS);
-    Ok(Pulled { items, truncated })
+    Ok(Pulled {
+        items,
+        truncated,
+        dropped_non_running: 0,
+    })
 }
 
 /// Detections for a tag selection, enriched from the Knowledge Base and,
@@ -556,11 +564,13 @@ pub fn pull(
         parse_detection,
         |h: &DetHost| h.id.as_str(),
     )?;
-    let mut findings: Vec<Finding> = hosts
+    let all: Vec<Finding> = hosts
         .items
         .iter()
         .flat_map(|h| h.detections.iter().cloned())
         .collect();
+    // Second guard behind arf_kernel_filter=1, before the KB lookup.
+    let (mut findings, dropped_non_running) = super::exclude::drop_non_running(all);
     let mut qids: Vec<u64> = findings.iter().map(|f| f.qid).filter(|q| *q > 0).collect();
     qids.sort_unstable();
     qids.dedup();
@@ -628,6 +638,7 @@ pub fn pull(
     Ok(Pulled {
         items: findings,
         truncated,
+        dropped_non_running,
     })
 }
 

@@ -216,9 +216,6 @@ Examples:
   # Only severity 5, include Re-Opened findings, add ARS, ACS and TruRisk
   qualys runbook --site SITE-A --sev 5 --include-reopened --scores
 
-  # Offline: build from a Qualys CSV export
-  qualys runbook --from-csv scan_report.csv --site SITE-A
-
   # Choose the file or folder; never overwrites unless --force
   qualys runbook --site SITE-A --xlsx runbook-site-a.xlsx --force
   qualys runbook --site all --out-dir reports
@@ -685,12 +682,6 @@ struct RunbookCmd {
     /// How several --tag names match a host: any (default) or all
     #[arg(long, value_name = "any|all")]
     tag_match: Option<String>,
-    /// Build from a Qualys CSV export instead of the API. The file must
-    /// prove that superseded QIDs and non-running kernel findings are left
-    /// out, or the run stops. With --tag or --site, rows are kept by the
-    /// Associated Tags column
-    #[arg(long, value_name = "FILE")]
-    from_csv: Option<PathBuf>,
     /// Severities to include, 3 to 5 only: list or range (default 3-5)
     #[arg(long, value_name = "SEV[,SEV...]|3-5")]
     sev: Option<String>,
@@ -1115,7 +1106,6 @@ fn run_runbook(r: RunbookCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
         profile: r.profile,
         tags: r.tag,
         sites: r.site,
-        from_csv: r.from_csv,
         tag_match: r.tag_match,
         sev: r.sev,
         include_reopened: r.include_reopened,

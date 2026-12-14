@@ -1,4 +1,4 @@
-//! End-to-end tests over the synthetic fixtures: API (mocked) and CSV paths,
+//! End-to-end tests over the synthetic fixtures: the mocked API path,
 //! workbook read back with calamine, and data hygiene.
 
 use super::api::tests::{fixture_post, PW};
@@ -6,9 +6,9 @@ use super::*;
 use crate::config::{self, ConfigFile, ProfileFile};
 use crate::secrets::fake::MemStore;
 use calamine::{Data, Reader, Xlsx};
+use std::cell::RefCell;
 use std::io::Read;
 
-const CSV: &str = "examples/runbook/scan_report_synthetic.csv";
 const EXPECTED: &str = include_str!("../testdata/runbook_expected_summary.json");
 
 fn setup() -> (tempfile::TempDir, PathBuf, MemStore) {
@@ -55,11 +55,30 @@ fn exec(j: &Job, path: &Path, store: &MemStore) -> Executed {
     r
 }
 
-/// The synthetic CSV after the exclusions, as execute applies them.
-fn csv_rows() -> Vec<engine::Finding> {
-    let rep = csvin::load(Path::new(CSV)).unwrap();
-    let plan = exclude::plan_csv(&rep.evidence).unwrap();
-    exclude::apply_csv(rep.findings, &plan).0
+/// The mocked API pull for Web-Tier, as execute gets it.
+fn api_rows() -> Vec<engine::Finding> {
+    let st = api::tests::settings("https://qualysapi.example.test");
+    let sleep = |_: Duration| {};
+    let mut prog = |_: &str| {};
+    let mut c = api::Client {
+        post: &fixture_post,
+        sleep: &sleep,
+        settings: &st,
+        username: "alice",
+        password: PW,
+        verbose: false,
+        progress: &mut prog,
+    };
+    api::pull(
+        &mut c,
+        &["Web-Tier".into()],
+        "any",
+        &Opts::default(),
+        1000,
+        false,
+    )
+    .unwrap()
+    .items
 }
 
 type Book = Vec<(String, Vec<Vec<String>>)>;
@@ -226,76 +245,11 @@ fn api_path_writes_the_full_workbook_and_matches_expected_numbers() {
 }
 
 #[test]
-fn csv_path_gives_the_same_tab_contents_as_the_api_path() {
-    let (d, path, store) = setup();
-    let cfg = conf::load(d.path(), &d.path().join("none")).unwrap();
-    let j = job(d.path());
-    let api_findings = {
-        let st = api::tests::settings("https://qualysapi.example.test");
-        let sleep = |_: Duration| {};
-        let mut prog = |_: &str| {};
-        let mut c = api::Client {
-            post: &fixture_post,
-            sleep: &sleep,
-            settings: &st,
-            username: "alice",
-            password: PW,
-            verbose: false,
-            progress: &mut prog,
-        };
-        api::pull(
-            &mut c,
-            &["Web-Tier".into()],
-            "any",
-            &Opts::default(),
-            1000,
-            false,
-        )
-        .unwrap()
-        .items
-    };
-    // The mocked API ignores the tag, so compare against the whole CSV.
-    let csv_findings = csv_rows();
-    let a = build_one(
-        api_findings,
-        &j,
-        &cfg,
-        "Web-Tier",
-        "parity",
-        None,
-        vec![],
-        exclude::apply_api(vec![]).1,
-        None,
-    )
-    .unwrap();
-    let b = build_one(
-        csv_findings,
-        &j,
-        &cfg,
-        "Web-Tier",
-        "parity",
-        None,
-        vec![],
-        exclude::apply_api(vec![]).1,
-        None,
-    )
-    .unwrap();
-    assert!(!a.qa_failed && !b.qa_failed);
-    let pa = d.path().join("a.xlsx");
-    let pb = d.path().join("b.xlsx");
-    std::fs::write(&pa, &a.bytes).unwrap();
-    std::fs::write(&pb, &b.bytes).unwrap();
-    assert_eq!(read_book(&pa), read_book(&pb));
-    let _ = (path, store);
-}
-
-#[test]
-fn site_all_writes_one_workbook_per_site_and_csv_mode_filters_by_tag() {
+fn site_all_writes_one_workbook_per_site() {
     let (d, path, store) = setup();
     let sites = conf::load_sites(d.path()).unwrap();
     let a = Args {
         sites: vec!["all".into()],
-        from_csv: Some(PathBuf::from(CSV)),
         ..Default::default()
     };
     let mut j = plan(&a, &sites).unwrap();
@@ -312,8 +266,11 @@ fn site_all_writes_one_workbook_per_site_and_csv_mode_filters_by_tag() {
     assert_eq!(ex.doc.workbooks.len(), 2);
     let a_doc = &ex.doc.workbooks[0];
     let b_doc = &ex.doc.workbooks[1];
-    assert_eq!(a_doc.headline.servers, 4);
-    assert_eq!(b_doc.headline.servers, 2);
+    assert!(b_doc
+        .output
+        .as_ref()
+        .unwrap()
+        .ends_with("RUNBOOK-SITE-B-001-20261201.xlsx"));
     assert!(a_doc
         .output
         .as_ref()
@@ -406,7 +363,7 @@ fn plan_validates_sources_sites_tags_and_severity() {
     .contains("--out-dir"));
     assert!(p(Args {
         tag_match: Some("all".into()),
-        from_csv: Some("x.csv".into()),
+        sites: vec!["SITE-A".into()],
         ..Default::default()
     })
     .unwrap_err()
@@ -425,7 +382,7 @@ fn zero_findings_is_success_with_a_summary_only_workbook() {
         "test",
         None,
         vec![],
-        exclude::apply_api(vec![]).1,
+        exclude::for_api(0),
         None,
     )
     .unwrap();
@@ -570,30 +527,30 @@ fn type_both_is_accepted_and_all_is_an_alias() {
 fn truncated_results_fail_qa() {
     let (d, _path, _store) = setup();
     let cfg = conf::builtin();
-    let csv = csv_rows();
+    let rows = api_rows();
     let ok = build_one(
-        csv.clone(),
+        rows.clone(),
         &job(d.path()),
         &cfg,
         "SITE-A",
         "t",
         None,
         vec![],
-        exclude::apply_api(vec![]).1,
+        exclude::for_api(0),
         None,
     )
     .unwrap();
     assert!(!ok.qa_failed);
     assert!(ok.doc.qa.iter().any(|c| c.id == 15 && c.passed));
     let cut = build_one(
-        csv,
+        rows,
         &job(d.path()),
         &cfg,
         "SITE-A",
         "t",
         None,
         vec![],
-        exclude::apply_api(vec![]).1,
+        exclude::for_api(0),
         Some("page cap of 100 reached".into()),
     )
     .unwrap();
@@ -776,136 +733,119 @@ fn auth_failure_stops_a_multi_site_run_at_once() {
     assert!(!api::is_auth_error("HTTP 500 from the API"));
 }
 
-fn csv_job(dir: &Path, csv: &Path) -> Job {
-    Job {
-        source: Source::Csv(csv.to_path_buf()),
-        selections: vec![Selection::Site("SITE-A".into())],
-        ..job(dir)
-    }
+/// Behaves like Qualys for the two filters: a superseded QID is in the
+/// first detection page unless filter_superseded_qids=1 is sent. A detection
+/// marked AFFECT_RUNNING_KERNEL=0 is always there, to prove the second guard.
+fn filtering_post(sent: &RefCell<Vec<Vec<(String, String)>>>) -> Box<api::Poster<'_>> {
+    Box::new(
+        move |path: &str, s: &crate::config::Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+            let mut r = fixture_post(path, s, u, p, f)?;
+            if path == crate::conntest::DETECTION_PATH {
+                sent.borrow_mut().push(
+                    f.iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                );
+                if !f.iter().any(|(k, _)| *k == "id_min") {
+                    let has = |k: &str| f.iter().any(|(a, b)| *a == k && *b == "1");
+                    let mut extra = String::from(NON_RUNNING);
+                    if !has("filter_superseded_qids") {
+                        extra.push_str(SUPERSEDED);
+                    }
+                    r.body = r.body.replacen(
+                        "</DETECTION_LIST>",
+                        &format!("{extra}</DETECTION_LIST>"),
+                        1,
+                    );
+                }
+            }
+            Ok(r)
+        },
+    )
 }
 
-fn exec_err(j: &Job, path: &Path, store: &MemStore) -> String {
-    let env_fn = |_: &str| None;
-    let sleep = |_: Duration| {};
-    let env = Env {
-        config_path: path.to_path_buf(),
-        env: &env_fn,
-        store,
-        post: &fixture_post,
-        sleep: &sleep,
-    };
-    match execute(j, &env, &mut |_: &str| {}) {
-        Ok(_) => panic!("expected an error"),
-        Err(e) => e,
-    }
-}
-
-fn nothing_saved(dir: &Path) -> bool {
-    let out = dir.join("out");
-    !out.exists() || std::fs::read_dir(out).unwrap().count() == 0
-}
-
-#[test]
-fn csv_mode_removes_non_running_kernel_findings_and_keeps_running_ones() {
-    let (d, path, store) = setup();
-    let j = csv_job(d.path(), Path::new(CSV));
-    let ex = exec(&j, &path, &store);
-    let w = &ex.doc.workbooks[0];
-    let k = &w.exclusions.non_running_kernel;
-    assert_eq!(k.applied, exclude::Applied::InThisRun);
-    assert_eq!(k.removed, Some(1));
-    assert_eq!(w.exclusions.superseded.applied, exclude::Applied::AtSource);
-    assert_eq!(w.exclusions.superseded.removed, None);
-    crate::jsonschema::check_named("runbook", &serde_json::to_value(&ex.doc).unwrap()).unwrap();
-    let book = read_book(Path::new(w.output.as_ref().unwrap()));
-    let flat: Vec<String> = book
-        .iter()
-        .flat_map(|(_, r)| r.iter().flatten().cloned())
-        .collect();
-    assert!(!flat
-        .iter()
-        .any(|c| c.contains("900016") || c.contains("ELSA-2026-016")));
-    assert!(
-        flat.iter().any(|c| c.contains("ELSA-2026-007")),
-        "running kernel kept"
-    );
-    let summary = &book[0].1;
-    let row = |label: &str| {
-        summary
-            .iter()
-            .find(|r| r.first().map(String::as_str) == Some(label))
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(row(sheet::L_EX_KERNEL)[1], "1");
-    assert_eq!(row(sheet::L_EX_SUPERSEDED)[1], "at source");
-    // No leftover caveat note.
-    assert!(!w.notes.iter().any(|n| n.contains("only if the export")));
-}
+const NON_RUNNING: &str = "<DETECTION><UNIQUE_VULN_ID>100990</UNIQUE_VULN_ID><QID>900016</QID><TYPE>Confirmed</TYPE><SEVERITY>4</SEVERITY><RESULTS><![CDATA[kernel 5.14.0-90 installed, not the running kernel]]></RESULTS><STATUS>Active</STATUS><FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME><LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME><TIMES_FOUND>3</TIMES_FOUND><AFFECT_RUNNING_KERNEL>0</AFFECT_RUNNING_KERNEL></DETECTION>";
+const SUPERSEDED: &str = "<DETECTION><UNIQUE_VULN_ID>100991</UNIQUE_VULN_ID><QID>900098</QID><TYPE>Confirmed</TYPE><SEVERITY>4</SEVERITY><RESULTS><![CDATA[superseded update]]></RESULTS><STATUS>Active</STATUS><FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME><LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME><TIMES_FOUND>3</TIMES_FOUND></DETECTION>";
 
 #[test]
-fn csv_without_the_superseded_echo_stops_and_saves_nothing() {
+fn every_detection_request_filters_and_excluded_rows_never_reach_the_workbook() {
     let (d, path, store) = setup();
-    let text = std::fs::read_to_string(CSV).unwrap();
-    let cut: String = text
-        .lines()
-        .filter(|l| !l.contains("filter_superseded_qids"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    let f = d.path().join("no-superseded.csv");
-    std::fs::write(&f, cut).unwrap();
-    let mut j = csv_job(d.path(), &f);
-    j.allow_qa_fail = true;
-    let e = exec_err(&j, &path, &store);
-    assert!(
-        e.contains("filter_superseded_qids=1") && e.contains("no workbook"),
-        "{e}"
-    );
-    assert!(!e.contains("non-running kernels:"), "{e}");
-    assert!(nothing_saved(d.path()));
-}
+    let sent = RefCell::new(Vec::new());
+    let post = filtering_post(&sent);
+    // The mock really does add the superseded row when the filter is missing.
+    let st = api::tests::settings("https://qualysapi.example.test");
+    let bare = post(
+        crate::conntest::DETECTION_PATH,
+        &st,
+        "alice",
+        PW,
+        &[("action", "list")],
+    )
+    .unwrap();
+    assert!(bare.body.contains("900098") && bare.body.contains("900016"));
+    sent.borrow_mut().clear();
 
-#[test]
-fn csv_without_the_kernel_column_stops_and_saves_nothing() {
-    let (d, path, store) = setup();
-    let text = std::fs::read_to_string(CSV).unwrap();
-    // arf_kernel_filter=4 alone keeps non-running kernel rows, so the column
-    // is needed.
-    let cut = text.replace(",\"Affect Running Kernel\"", "");
-    let f = d.path().join("no-kernel-column.csv");
-    std::fs::write(&f, cut).unwrap();
-    let mut j = csv_job(d.path(), &f);
-    j.allow_qa_fail = true;
-    let e = exec_err(&j, &path, &store);
-    assert!(
-        e.contains("Affect Running Kernel") && e.contains("arf_kernel_filter=1"),
-        "{e}"
-    );
-    assert!(e.contains("run without --from-csv"), "{e}");
-    assert!(nothing_saved(d.path()));
-    // With --site all as well: one error, no workbooks.
+    let mut j = job(d.path());
     j.selections = vec![
         Selection::Site("SITE-A".into()),
         Selection::Site("SITE-B".into()),
     ];
-    assert!(exec_err(&j, &path, &store).contains("Affect Running Kernel"));
-    assert!(nothing_saved(d.path()));
-}
+    let env_fn = |_: &str| None;
+    let sleep = |_: Duration| {};
+    let env = Env {
+        config_path: path.clone(),
+        env: &env_fn,
+        store: &store,
+        post: &*post,
+        sleep: &sleep,
+    };
+    let ex = execute(&j, &env, &mut |_: &str| {}).unwrap();
+    assert_eq!(ex.doc.workbooks.len(), 2);
 
-#[test]
-fn api_mode_reports_both_exclusions_as_applied_at_source() {
-    let (d, path, store) = setup();
-    let mut j = job(d.path());
-    j.selections = vec![Selection::Tags {
-        names: vec!["Web-Tier".into()],
-        match_mode: "any".into(),
-    }];
-    let ex = exec(&j, &path, &store);
-    let x = &ex.doc.workbooks[0].exclusions;
-    assert_eq!(x.superseded.applied, exclude::Applied::AtSource);
-    assert_eq!(x.non_running_kernel.applied, exclude::Applied::AtSource);
-    assert_eq!(x.non_running_kernel.removed, None);
-    let book = read_book(Path::new(ex.doc.workbooks[0].output.as_ref().unwrap()));
-    let flat: Vec<String> = book[0].1.iter().flatten().cloned().collect();
-    assert!(flat.iter().any(|c| c.contains("count not reported")));
+    // Every detection request, paged ones included, sends both filters.
+    let forms = sent.borrow();
+    assert!(forms.len() >= 4, "{}", forms.len());
+    for f in forms.iter() {
+        let get = |k: &str| f.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("filter_superseded_qids"), Some("1"));
+        assert_eq!(get("arf_kernel_filter"), Some("1"));
+        assert_eq!(get("severities"), Some("3,4,5"));
+    }
+
+    for w in &ex.doc.workbooks {
+        let x = &w.exclusions;
+        assert_eq!(x.superseded.applied, exclude::Applied::AtSource);
+        assert_eq!(x.superseded.removed, None);
+        assert_eq!(x.non_running_kernel.removed, Some(1));
+        let book = read_book(Path::new(w.output.as_ref().unwrap()));
+        let flat: Vec<String> = book
+            .iter()
+            .flat_map(|(_, r)| r.iter().flatten().cloned())
+            .collect();
+        assert!(!flat
+            .iter()
+            .any(|c| c.contains("900098") || c.contains("900016")));
+        assert!(!flat.iter().any(|c| c.contains("not the running kernel")));
+        assert!(
+            flat.iter().any(|c| c.contains("ELSA-2026-007")),
+            "running kernel kept"
+        );
+        let summary = &book[0].1;
+        let row = |label: &str| {
+            summary
+                .iter()
+                .find(|r| r.first().map(String::as_str) == Some(label))
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(row(sheet::L_EX_KERNEL)[1], "1");
+        assert_eq!(row(sheet::L_EX_SUPERSEDED)[1], "at source");
+    }
+    let v = serde_json::to_value(&ex.doc).unwrap();
+    assert_eq!(
+        v["workbooks"][0]["exclusions"]["non_running_kernel"]["removed"],
+        1
+    );
+    assert!(v["workbooks"][0]["exclusions"]["superseded"]["removed"].is_null());
+    crate::jsonschema::check_named("runbook", &v).unwrap();
 }

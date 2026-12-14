@@ -12,7 +12,6 @@ clap = { version = "4.6.7", features = ["derive"] }
 crossterm = "=0.29.0"
 csv = "=1.4.0"
 directories = "6"
-encoding_rs = "=0.8.44"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 ratatui = { version = "=0.30.2", default-features = false, features = ["crossterm"] }
 regex = "=1.13.2"
