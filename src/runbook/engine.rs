@@ -191,6 +191,7 @@ pub struct Outcome {
 }
 
 pub const UNCATALOGUED: &str = "Uncatalogued - Needs Review";
+pub const NO_RULE: &str = "No rule matched";
 pub const M_STANDARD: &str = "Standard OS patching";
 pub const M_SCRIPT: &str = "Script / config required";
 pub const M_APP: &str = "Standard, app-managed";
@@ -323,7 +324,7 @@ fn classify(f: &Finding, cfg: &RunbookConfig) -> Class {
             phase_override: None,
             reboot: Reboot::Confirm,
             flagged: true,
-            reason: "No rule matched".into(),
+            reason: NO_RULE.into(),
             notes: String::new(),
             eol: None,
         }
@@ -391,6 +392,9 @@ fn is_linux(group: &str) -> bool {
 }
 
 /// Phase precedence: first match wins, so each host-action lands in one phase.
+/// Application Team items are decided before any infrastructure phase, so
+/// an app-owned finding on Windows or Linux never lands in P1 to P4, P7 or
+/// P8. Only the formal track (FT) is shared.
 pub fn phase_for(r: &Row, phase_override: Option<&str>) -> String {
     if let Some(p) = phase_override {
         return p.to_string();
@@ -398,6 +402,12 @@ pub fn phase_for(r: &Row, phase_override: Option<&str>) -> String {
     let m = r.method.as_str();
     let p = if r.ot || [M_EOL, M_NO_PATCH, M_OT].contains(&m) {
         "FT"
+    } else if r.owner == APP_TEAM {
+        if m == M_STANDARD || m == M_APP {
+            "P5"
+        } else {
+            "P6"
+        }
     } else if r.category == C_REGISTRY {
         "P7"
     } else if r.os_group.eq_ignore_ascii_case("windows") && m == M_STANDARD {
@@ -410,8 +420,6 @@ pub fn phase_for(r: &Row, phase_override: Option<&str>) -> String {
         "P4"
     } else if m == M_APP {
         "P5"
-    } else if r.owner == APP_TEAM && m == M_SCRIPT {
-        "P6"
     } else if m == M_SCRIPT {
         "P8"
     } else {
@@ -675,7 +683,8 @@ mod tests {
         // Without the evidence, the next rule by priority.
         let r = row(f(900001, "Example Runtime Security Update"));
         assert_eq!(r.family, "Example Runtime 8");
-        assert_eq!(r.phase, "P1");
+        // App-owned, so never the infrastructure Windows phase.
+        assert_eq!(r.phase, "P5");
         // EOL branch with owner from eol.toml.
         let r = row(f(
             900004,
@@ -696,7 +705,7 @@ mod tests {
         let r = row(f(900008, "Something nobody wrote a rule for"));
         assert_eq!(r.family, UNCATALOGUED);
         assert!(r.flagged);
-        assert_eq!(r.reason, "No rule matched");
+        assert_eq!(r.reason, NO_RULE);
         assert_eq!(r.phase, "P8");
     }
 
@@ -803,5 +812,324 @@ mod tests {
         assert_eq!(after.rows[0].family, "One-off");
         assert_eq!(after.rows[1], before.rows[1]);
         assert_eq!(after.rows.len(), before.rows.len());
+    }
+    /// Classify one title on a Windows or Linux host with the built-in pack.
+    fn route(qid: u64, title: &str, os: &str) -> Row {
+        let cfg = builtin();
+        let mut x = f(qid, title);
+        x.os = os.into();
+        // Not listed in hosts.toml, so not OT and the ring is Prod.
+        x.dns = format!("host{qid}.example.test");
+        classify_row(x, &cfg)
+    }
+
+    const WIN: &str = "Windows Server 2022";
+    const LNX: &str = "Example Linux 9";
+
+    #[test]
+    fn starter_pack_routes_each_application_family() {
+        // (title, family, method, phase)
+        let table: [(&str, &str, &str, &str); 18] = [
+            (
+                "Microsoft .NET Framework Security Update for March 2026",
+                "Microsoft .NET Framework",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Microsoft .NET Core Security Update",
+                ".NET and ASP.NET runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Microsoft ASP.NET Core Denial of Service Vulnerability",
+                ".NET and ASP.NET runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Entity Framework Core Remote Code Execution Vulnerability",
+                ".NET and ASP.NET runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Oracle Java SE Critical Patch Update January 2026",
+                "Java runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Eclipse Temurin OpenJDK Multiple Vulnerabilities",
+                "Java runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Amazon Corretto Multiple Vulnerabilities",
+                "Java runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Azul Zulu Multiple Vulnerabilities",
+                "Java runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Apache Tomcat Multiple Vulnerabilities",
+                "Apache Tomcat",
+                M_APP,
+                "P5",
+            ),
+            ("Node.js Multiple Vulnerabilities", "Node.js", M_APP, "P5"),
+            (
+                "Python Multiple Vulnerabilities",
+                "Scripting runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "PHP Multiple Vulnerabilities",
+                "Scripting runtimes",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Apache Log4j Remote Code Execution Vulnerability",
+                "Application frameworks and libraries",
+                M_SCRIPT,
+                "P6",
+            ),
+            (
+                "Spring Framework Remote Code Execution Vulnerability",
+                "Application frameworks and libraries",
+                M_SCRIPT,
+                "P6",
+            ),
+            (
+                "Microsoft Silverlight Remote Code Execution Vulnerability",
+                "Microsoft Silverlight",
+                M_SCRIPT,
+                "P6",
+            ),
+            (
+                "Microsoft ODBC Driver for SQL Server Remote Code Execution Vulnerability",
+                "Database client drivers",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Microsoft OLE DB Driver for SQL Server Remote Code Execution Vulnerability",
+                "Database client drivers",
+                M_APP,
+                "P5",
+            ),
+            (
+                "Microsoft.Data.SqlClient Information Disclosure Vulnerability",
+                "Database client drivers",
+                M_APP,
+                "P5",
+            ),
+        ];
+        for (i, (title, family, method, phase)) in table.iter().enumerate() {
+            for os in [WIN, LNX] {
+                let r = route(900200 + i as u64, title, os);
+                assert_eq!(
+                    (
+                        r.family.as_str(),
+                        r.owner.as_str(),
+                        r.method.as_str(),
+                        r.phase.as_str()
+                    ),
+                    (*family, APP_TEAM, *method, *phase),
+                    "{title} on {os}"
+                );
+                assert_ne!(r.method, M_STANDARD, "{title}");
+            }
+        }
+        let r = route(900250, "Microsoft .NET Framework Security Update", WIN);
+        assert!(r.notes.contains("Windows Update") && r.notes.contains("app-owned"));
+    }
+
+    #[test]
+    fn starter_pack_infrastructure_carve_outs() {
+        // (title, os, family, phase)
+        let table: [(&str, &str, &str, &str); 9] = [
+            (
+                "Microsoft Windows Security Update for March 2026",
+                WIN,
+                "Microsoft Windows",
+                "P1",
+            ),
+            (
+                "Microsoft Internet Information Services (IIS) Denial of Service",
+                WIN,
+                "Microsoft IIS and HTTP stack",
+                "P1",
+            ),
+            (
+                "HTTP/2 Protocol Denial of Service Vulnerability",
+                WIN,
+                "Microsoft IIS and HTTP stack",
+                "P1",
+            ),
+            (
+                "Red Hat Update for java-17-openjdk (RHSA-2026:0001)",
+                LNX,
+                "Linux distribution packages",
+                "P4",
+            ),
+            (
+                "Ubuntu Security Notification for Python 3 Vulnerabilities (USN-0001-1)",
+                LNX,
+                "Linux distribution packages",
+                "P4",
+            ),
+            (
+                "Red Hat Update for kernel (RHSA-2026:0002)",
+                LNX,
+                "Linux distribution packages",
+                "P4",
+            ),
+            (
+                "Google Chrome Prior to 130.0 Multiple Vulnerabilities",
+                WIN,
+                "Desktop third-party apps",
+                "P2",
+            ),
+            (
+                "Adobe Acrobat Reader Security Update (APSB26-01)",
+                WIN,
+                "Desktop third-party apps",
+                "P2",
+            ),
+            (
+                "VMware Tools Security Update",
+                WIN,
+                "Hypervisor guest tools",
+                "P2",
+            ),
+        ];
+        for (i, (title, os, family, phase)) in table.iter().enumerate() {
+            let r = route(900300 + i as u64, title, os);
+            assert_eq!(
+                (r.family.as_str(), r.owner.as_str(), r.phase.as_str()),
+                (*family, INFRA_TEAM, *phase),
+                "{title}"
+            );
+        }
+        let r = route(900309, "Red Hat Update for kernel (RHSA-2026:0002)", LNX);
+        assert_eq!(r.reboot, "yes");
+        let r = route(900311, "Unquoted Service Path Privilege Escalation", WIN);
+        assert_eq!((r.category.as_str(), r.phase.as_str()), (C_REGISTRY, "P7"));
+        let r = route(
+            900312,
+            "Google Chrome Prior to 130.0 Multiple Vulnerabilities",
+            WIN,
+        );
+        assert_eq!(r.category, C_BROWSERS);
+    }
+
+    #[test]
+    fn starter_pack_eol_titles_route_through_eol_toml() {
+        let eol = |p: &str| format!("EOL/Obsolete Software: {p} Detected");
+        // (product, owner, flagged)
+        let table: [(&str, &str, bool); 9] = [
+            ("Microsoft .NET Framework 4.5.2", APP_TEAM, true),
+            ("Microsoft ASP.NET Core 2.1", APP_TEAM, true),
+            ("Oracle Java SE 7", APP_TEAM, true),
+            ("Apache Tomcat 8.5", APP_TEAM, true),
+            ("Microsoft Silverlight 5", APP_TEAM, true),
+            ("Microsoft XML Core Services 4", APP_TEAM, true),
+            ("Microsoft SQL Server 2014", APP_TEAM, true),
+            ("Microsoft Windows Server 2012 R2", INFRA_TEAM, false),
+            ("Adobe Flash Player", INFRA_TEAM, false),
+        ];
+        for (i, (p, owner, flagged)) in table.iter().enumerate() {
+            let r = route(900400 + i as u64, &eol(p), WIN);
+            assert_eq!(
+                (
+                    r.owner.as_str(),
+                    r.method.as_str(),
+                    r.phase.as_str(),
+                    r.flagged
+                ),
+                (*owner, M_EOL, "FT", *flagged),
+                "{p}"
+            );
+            assert_eq!(r.eol.as_ref().unwrap().decision, PROPOSED, "{p}");
+        }
+        // Not caught by the .NET Framework rule in rules.csv: only eol.toml.
+        let r = route(900420, &eol("Microsoft .NET Framework 4.5.2"), WIN);
+        assert_eq!(
+            (r.family.as_str(), r.category.as_str()),
+            ("Microsoft .NET Framework 4.5.2", C_EOL)
+        );
+        // JavaScript is not Java: the catch-all, flagged, on infrastructure.
+        let r = route(900421, &eol("Example JavaScript Library 1"), WIN);
+        assert_eq!((r.owner.as_str(), r.flagged), (INFRA_TEAM, true));
+    }
+
+    #[test]
+    fn starter_pack_ordering() {
+        // Priority: the distribution rule (12) wins over Java (21).
+        let r = route(
+            900500,
+            "Red Hat Update for java-11-openjdk (RHSA-2026:0003)",
+            LNX,
+        );
+        assert_eq!(r.owner, INFRA_TEAM);
+        // .NET Framework (19) wins over the broader Microsoft .NET rule (20).
+        let r = route(
+            900501,
+            "Microsoft .NET Framework Remote Code Execution",
+            WIN,
+        );
+        assert_eq!(r.family, "Microsoft .NET Framework");
+        // A qid_list rule wins over every title rule.
+        let r = route(900009, "Oracle Java SE Critical Patch Update", WIN);
+        assert_eq!(
+            (r.family.as_str(), r.phase.as_str()),
+            ("Emergency OOB fix", "P0")
+        );
+        // JavaScript is not matched by the Java rule.
+        let r = route(
+            900502,
+            "Example JavaScript Library Cross-Site Scripting",
+            WIN,
+        );
+        assert_eq!(r.family, UNCATALOGUED);
+        let r = route(900503, "Example Java Library Deserialisation", WIN);
+        assert_eq!(r.family, "Java runtimes");
+    }
+
+    #[test]
+    fn app_owned_findings_never_land_in_an_infrastructure_phase() {
+        let mut cfg = builtin();
+        let t = "priority,title_regex,results_regex,qid_list,product_family,ownership,deployment_method,summary_category,phase_override,reboot,flag_for_review,review_reason,notes\n0,Example App Patch,,,Example App,Application Team,Standard OS patching,Example App,,confirm,no,,\n0,Example App Script,,,Example App,Application Team,Script / config required,Example App,,confirm,no,,\n0,Example App Other,,,Example App,Application Team,Manual,Example App,,confirm,no,,\n";
+        cfg.rules.extend(conf::parse_rules(t, "x").unwrap());
+        cfg.rules.sort_by_key(|r| r.priority);
+        let mut x = f(900601, "Example App Patch");
+        x.os = WIN.into();
+        assert_eq!(classify_row(x.clone(), &cfg).phase, "P5");
+        x.os = LNX.into();
+        assert_eq!(classify_row(x, &cfg).phase, "P5", "never P3 or P4");
+        assert_eq!(
+            classify_row(f(900602, "Example App Script"), &cfg).phase,
+            "P6"
+        );
+        assert_eq!(
+            classify_row(f(900603, "Example App Other"), &cfg).phase,
+            "P6"
+        );
+        // EOL stays on the formal track for the Application Team.
+        let r = classify_row(
+            f(900604, "EOL/Obsolete Software: Oracle Java SE 7 Detected"),
+            &cfg,
+        );
+        assert_eq!((r.owner.as_str(), r.phase.as_str()), (APP_TEAM, "FT"));
     }
 }

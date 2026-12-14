@@ -325,7 +325,17 @@ A tag must not be empty, contain a comma or a control character, or be the word 
 
 ### Rule files
 
-All decisions live in local files in the rules folder (default `runbook/` beside `config.toml`). `qualys runbook --init-rules` writes the generic examples from `examples/runbook/` there for editing (mode 0600 on Linux and macOS). A missing file falls back to the built-in example and the workbook says so.
+All decisions live in local files in the rules folder (default `runbook/` beside `config.toml`). `qualys runbook --init-rules` writes the generic examples from `examples/runbook/` there for editing (mode 0600 on Linux and macOS). A missing file falls back to the built-in example, and the workbook and the terminal output carry a loud warning naming every file that fell back.
+
+The examples include a generic starter rule pack for common frameworks and runtimes: .NET and ASP.NET, Java runtimes, Tomcat, Node.js, Python, PHP, Ruby and Perl, common application libraries and servers, Silverlight and database client drivers go to the Application Team; Windows, IIS and the HTTP stack, Linux distribution packages, hypervisor guest tools and desktop third-party apps go to the Infrastructure Team. Linux distribution packages are matched first, so a distribution update for a runtime (for example openjdk or python from the distribution) stays with infrastructure. The pack is generic: it is not tuned to any estate. Review and edit every file locally before relying on the workbook. EOL decisions in `eol.toml` stay `PROPOSED` until an owner confirms them, and EOL items stay on the formal track (FT).
+
+Application Team findings never land in an infrastructure phase: app-owned `Standard OS patching` or `Standard, app-managed` items go to P5, other app-owned items to P6, and only EOL, no-patch and OT items share the formal track. A `phase_override` in `rules.csv` still wins.
+
+QA warnings do not block saving, but they appear as callouts at the top of the Summary tab, in the QA section, in the terminal output and under `warnings` in the JSON:
+
+- built-in example rules are in use for one or more files;
+- the Application Team has no findings (the warning lists any files that fell back to the examples);
+- more than 25% of the distinct QIDs matched no rule.
 
 | File | What it controls |
 | --- | --- |

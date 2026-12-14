@@ -92,6 +92,54 @@ pub const NAMES: [&str; 15] = [
     "Results complete (no page or host limit reached)",
 ];
 
+/// Share of distinct QIDs that may match no rule before a warning.
+pub const UNMATCHED_LIMIT: f64 = 0.25;
+
+/// Warnings that do not fail QA but must be read before the workbook is
+/// trusted: built-in example rules in use, an empty Application Team, and
+/// many QIDs that matched no rule.
+pub fn warnings(out: &Outcome, cfg: &RunbookConfig) -> Vec<String> {
+    let mut v = Vec::new();
+    let files = cfg.defaults_used.join(", ");
+    if !cfg.defaults_used.is_empty() {
+        v.push(format!(
+            "WARNING: built-in example rules are in use for {files}. They are a generic starter pack, not rules for this estate. Run qualys runbook --init-rules, review the files locally and run again before relying on this workbook."
+        ));
+    }
+    if out.rows.is_empty() {
+        return v;
+    }
+    if !out.rows.iter().any(|r| r.owner == APP_TEAM) {
+        let mut t =
+            "Application Team has no findings: no rule assigned any QID to the Application Team."
+                .to_string();
+        if !cfg.defaults_used.is_empty() {
+            t.push_str(&format!(
+                " Missing local rule files (built-in examples used): {files}."
+            ));
+        }
+        v.push(t);
+    }
+    let qids: std::collections::BTreeSet<u64> = out.rows.iter().map(|r| r.f.qid).collect();
+    let unmatched: std::collections::BTreeSet<u64> = out
+        .rows
+        .iter()
+        .filter(|r| r.reason == engine::NO_RULE)
+        .map(|r| r.f.qid)
+        .collect();
+    let share = unmatched.len() as f64 / qids.len() as f64;
+    if share > UNMATCHED_LIMIT {
+        v.push(format!(
+            "{} of {} distinct QIDs ({:.0}%) matched no rule and are listed as {}. Add rules for them in rules.csv.",
+            unmatched.len(),
+            qids.len(),
+            share * 100.0,
+            engine::UNCATALOGUED
+        ));
+    }
+    v
+}
+
 /// Run every check. truncated is set when the pull stopped at the page or
 /// host limit, so the workbook would be missing findings.
 pub fn run(

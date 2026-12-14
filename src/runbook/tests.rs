@@ -849,3 +849,168 @@ fn every_detection_request_filters_and_excluded_rows_never_reach_the_workbook() 
     assert!(v["workbooks"][0]["exclusions"]["superseded"]["removed"].is_null());
     crate::jsonschema::check_named("runbook", &v).unwrap();
 }
+
+fn win(qid: u64, title: &str, host: &str) -> engine::Finding {
+    engine::Finding {
+        host_id: qid.to_string(),
+        ip: "192.0.2.50".into(),
+        dns: format!("{host}.example.test"),
+        os: "Windows Server 2022".into(),
+        qid,
+        title: title.into(),
+        vuln_status: "Active".into(),
+        vtype: "confirmed".into(),
+        severity: 4,
+        ..Default::default()
+    }
+}
+
+fn summary_text(b: &Built, dir: &Path, name: &str) -> (Vec<String>, Book) {
+    let p = dir.join(name);
+    std::fs::write(&p, &b.bytes).unwrap();
+    let book = read_book(&p);
+    let flat = book[0].1.iter().flatten().cloned().collect();
+    (flat, book)
+}
+
+#[test]
+fn app_owned_windows_standard_patching_is_p5_and_off_the_windows_run_sheet() {
+    let (d, _path, _store) = setup();
+    let mut cfg = conf::builtin();
+    let t = "priority,title_regex,results_regex,qid_list,product_family,ownership,deployment_method,summary_category,phase_override,reboot,flag_for_review,review_reason,notes\n0,Example App Patch,,,Example App,Application Team,Standard OS patching,Example App,,confirm,no,,\n";
+    cfg.rules.extend(conf::parse_rules(t, "x").unwrap());
+    cfg.rules.sort_by_key(|r| r.priority);
+    let findings = vec![
+        win(900701, "Example App Patch", "host21"),
+        win(
+            900702,
+            "Microsoft Windows Security Update for March 2026",
+            "host21",
+        ),
+    ];
+    let b = build_one(
+        findings,
+        &job(d.path()),
+        &cfg,
+        "SITE-A",
+        "t",
+        None,
+        vec![],
+        exclude::for_api(0),
+        None,
+    )
+    .unwrap();
+    let phase = |n: &str| b.doc.phases.iter().find(|p| p.name == n).map(|p| p.qids);
+    assert_eq!(phase("P5"), Some(1));
+    assert_eq!(phase("P1"), Some(1), "only the Windows update");
+    let c5 = b.doc.qa.iter().find(|c| c.id == 5).unwrap();
+    assert!(c5.passed, "{c5:?}");
+    assert!(!b.qa_failed, "{:#?}", b.doc.qa);
+    let (_, book) = summary_text(&b, d.path(), "p5.xlsx");
+    let run = &book
+        .iter()
+        .find(|(n, _)| n == "RunSheet-Windows")
+        .unwrap()
+        .1;
+    let cells: Vec<&String> = run.iter().flatten().collect();
+    assert!(cells.iter().any(|c| c.contains("900702")));
+    assert!(!cells.iter().any(|c| c.contains("900701")));
+}
+
+#[test]
+fn guards_warn_on_example_rules_empty_app_team_and_unmatched_qids() {
+    let (d, _path, _store) = setup();
+    let cfg = conf::builtin();
+    assert!(!cfg.defaults_used.is_empty());
+    // Only infrastructure findings, and three of four QIDs match no rule.
+    let findings = vec![
+        win(
+            900801,
+            "Microsoft Windows Security Update for March 2026",
+            "host22",
+        ),
+        win(900802, "Example Unknown Product One", "host22"),
+        win(900803, "Example Unknown Product Two", "host22"),
+        win(900804, "Example Unknown Product Three", "host22"),
+    ];
+    let b = build_one(
+        findings,
+        &job(d.path()),
+        &cfg,
+        "SITE-A",
+        "t",
+        None,
+        vec![],
+        exclude::for_api(0),
+        None,
+    )
+    .unwrap();
+    let w = &b.doc.warnings;
+    assert_eq!(w.len(), 3, "{w:#?}");
+    assert!(w[0].starts_with("WARNING: built-in example rules are in use for rules.csv"));
+    assert!(w[1].starts_with("Application Team has no findings"));
+    assert!(
+        w[1].contains("rules.csv") && w[1].contains("eol.toml"),
+        "{}",
+        w[1]
+    );
+    assert!(
+        w[2].starts_with("3 of 4 distinct QIDs (75%) matched no rule"),
+        "{}",
+        w[2]
+    );
+    // Warnings, not failures: the 15 checks keep their numbering and pass.
+    assert_eq!(b.doc.qa.len(), 15);
+    assert!(b
+        .doc
+        .qa
+        .iter()
+        .enumerate()
+        .all(|(i, c)| c.id as usize == i + 1));
+    assert!(!b.qa_failed, "{:#?}", b.doc.qa);
+    let (flat, _) = summary_text(&b, d.path(), "g.xlsx");
+    for x in w {
+        assert!(
+            flat.iter().filter(|c| *c == x).count() >= 2,
+            "callout and QA list: {x}"
+        );
+    }
+    assert!(flat.iter().any(|c| c.starts_with("QA warnings")));
+}
+
+#[test]
+fn guards_stay_quiet_with_local_rules_and_matched_qids() {
+    let (d, _path, _store) = setup();
+    let mut cfg = conf::builtin();
+    cfg.defaults_used.clear();
+    // One of four QIDs unmatched is 25%, which is not more than the limit.
+    let findings = vec![
+        win(
+            900901,
+            "Microsoft Windows Security Update for March 2026",
+            "host23",
+        ),
+        win(900902, "Oracle Java SE Critical Patch Update", "host23"),
+        win(900903, "Apache Tomcat Multiple Vulnerabilities", "host23"),
+        win(900904, "Example Unknown Product", "host23"),
+    ];
+    let b = build_one(
+        findings,
+        &job(d.path()),
+        &cfg,
+        "SITE-A",
+        "t",
+        None,
+        vec![],
+        exclude::for_api(0),
+        None,
+    )
+    .unwrap();
+    assert!(b.doc.warnings.is_empty(), "{:#?}", b.doc.warnings);
+    // An empty Application Team without the fallback still warns, but lists
+    // no missing files.
+    let only_infra = vec![win(900905, "Microsoft Windows Security Update", "host23")];
+    let w = qa::warnings(&engine::build(only_infra, &cfg, &Opts::default()), &cfg);
+    assert_eq!(w.len(), 1);
+    assert!(!w[0].contains("Missing local rule files"));
+}

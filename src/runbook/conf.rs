@@ -868,8 +868,8 @@ mod tests {
         assert_eq!(cfg.sites[0].tag, "SITE-A");
         assert_eq!(cfg.sites[0].team.as_deref(), Some("Infrastructure Team"));
         assert_eq!(cfg.sites[1].owner, None);
-        assert_eq!(cfg.rules.len(), 7);
-        assert_eq!(cfg.eol.len(), 2);
+        assert_eq!(cfg.rules.len(), 22);
+        assert_eq!(cfg.eol.len(), 10);
         assert_eq!(cfg.commands[0].name, "Windows");
         assert_eq!(cfg.commands[1].name, "Linux");
         assert_eq!(cfg.registry.len(), 2);

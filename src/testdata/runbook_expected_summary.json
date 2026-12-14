@@ -81,7 +81,7 @@
     },
     {
       "host_actions": 3,
-      "method": "Standard OS patching",
+      "method": "Standard, app-managed",
       "owner": "Application Team",
       "qids": 2
     },
@@ -118,17 +118,17 @@
     },
     {
       "host_actions": 3,
-      "name": "P1",
-      "qids": 2
-    },
-    {
-      "host_actions": 3,
       "name": "P2",
       "qids": 1
     },
     {
       "host_actions": 2,
       "name": "P3",
+      "qids": 2
+    },
+    {
+      "host_actions": 3,
+      "name": "P5",
       "qids": 2
     },
     {
@@ -171,5 +171,8 @@
       "qids": 5
     }
   ],
-  "truncated": null
+  "truncated": null,
+  "warnings": [
+    "WARNING: built-in example rules are in use for rules.csv, eol.toml, commands.toml, registry.toml, programme.toml, hosts.toml. They are a generic starter pack, not rules for this estate. Run qualys runbook --init-rules, review the files locally and run again before relying on this workbook."
+  ]
 }

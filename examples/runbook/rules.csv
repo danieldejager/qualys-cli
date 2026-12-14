@@ -1,8 +1,23 @@
 priority,title_regex,results_regex,qid_list,product_family,ownership,deployment_method,summary_category,phase_override,reboot,flag_for_review,review_reason,notes
 1,,,900009,Emergency OOB fix,Infrastructure Team,Standard OS patching,Windows OS Patching,P0,yes,yes,Actively exploited; own phase,example override
 2,Example Runtime,Example Runtime 6\.,,Example Runtime 6 advisory,Application Team,Remove EOL runtime,Example Runtime,P6,confirm,no,,evidence shows the EOL major version
-3,Example Runtime,,,Example Runtime 8,Application Team,Standard OS patching,Example Runtime,,confirm,no,,
+3,Example Runtime,,,Example Runtime 8,Application Team,"Standard, app-managed",Example Runtime,,confirm,no,,
 4,ExampleBrowser,,,ExampleBrowser,Infrastructure Team,Script / config required,"Browsers, Agents and Third-Party Apps",,no,no,,
 5,Weak Service Permissions,,,Service Hardening,Infrastructure Team,Script / config required,Registry / Hardening Configuration,,no,no,,see registry.toml
 6,Example Linux Security Update,,,Example Linux Package,Infrastructure Team,Standard OS patching,Linux OS Patching,,confirm,no,,kernel in title sets reboot yes
 7,Example Protocol Enabled,,,Protocol Hardening,Infrastructure Team,Script / config required,Registry / Hardening Configuration,,no,no,,see registry.toml
+10,VMware Tools|Hyper-V Integration Services|VirtualBox Guest Additions|Citrix VM Tools|XenServer VM Tools|open-vm-tools,,,Hypervisor guest tools,Infrastructure Team,Script / config required,"Browsers, Agents and Third-Party Apps",,confirm,no,,Updated with the virtualisation platform tooling
+10,Weak Service Permissions|Insecure Service Permissions|Unquoted Service Path,,,Service Hardening,Infrastructure Team,Script / config required,Registry / Hardening Configuration,,no,no,,see registry.toml
+12,^(Red Hat|CentOS|Oracle (Enterprise )?Linux|Ubuntu|Debian|SUSE|openSUSE|Amazon Linux|Alma(Linux)?|Rocky( Linux)?|Fedora)\b,,,Linux distribution packages,Infrastructure Team,Standard OS patching,Linux OS Patching,,confirm,no,,Distribution package updates through the package manager; kernel in title sets reboot yes
+13,\bIIS\b|HTTP/2 Protocol|HTTP\.sys,,,Microsoft IIS and HTTP stack,Infrastructure Team,Standard OS patching,Windows OS Patching,,yes,no,,Fixed by the Windows cumulative update
+19,\.NET Framework,,,Microsoft .NET Framework,Application Team,"Standard, app-managed",.NET and ASP.NET,,confirm,no,,"Deployed by the central patch tool through Windows Update, but app-owned: the application team confirms compatibility and the window"
+20,Microsoft \.NET|\.NET (Core|Runtime|Standard|SDK)|ASP\.NET|Entity Framework,,,.NET and ASP.NET runtimes,Application Team,"Standard, app-managed",.NET and ASP.NET,,confirm,no,,Runtime or package updated with the application
+21,\bJava\b|\bJRE\b|\bJDK\b|OpenJDK|Temurin|Corretto|\bZulu\b,,,Java runtimes,Application Team,"Standard, app-managed",Java Runtimes,,confirm,no,,Runtime updated with the application; check the vendor supported version
+22,Tomcat,,,Apache Tomcat,Application Team,"Standard, app-managed",Web and Application Servers,,confirm,no,,
+23,Node\.js|\bnpm\b,,,Node.js,Application Team,"Standard, app-managed",Scripting Runtimes,,confirm,no,,
+24,\bPython\b|\bPHP\b|\bRuby\b|\bPerl\b,,,Scripting runtimes,Application Team,"Standard, app-managed",Scripting Runtimes,,confirm,no,,
+25,Log4j|log4net|Spring|Struts|Jackson|WebLogic|JBoss|WildFly|Jetty|Jenkins|\bCommons\b|ActiveMQ|ColdFusion,,,Application frameworks and libraries,Application Team,Script / config required,Application Frameworks and Libraries,,confirm,no,,Library or server inside the application: rebuild or reconfigure with the application owner
+26,Silverlight,,,Microsoft Silverlight,Application Team,Script / config required,Legacy Plug-ins,,confirm,no,,Remove the plug-in where the application no longer needs it
+27,SQL Server.*(ODBC|OLE DB|Driver)|(ODBC|OLE DB) Driver|SqlClient|JDBC,,,Database client drivers,Application Team,"Standard, app-managed",Database Client Drivers,,confirm,no,,Driver updated with the application that uses it
+40,^Microsoft Windows|^Windows|Hyper-V|Remote Desktop,,,Microsoft Windows,Infrastructure Team,Standard OS patching,Windows OS Patching,,yes,no,,Monthly cumulative update by ring
+41,Google Chrome|Mozilla Firefox|Microsoft Edge|Adobe (Acrobat|Reader)|Foxit|7-Zip|WinRAR|Notepad\+\+|VLC|PuTTY|WinSCP|Wireshark,,,Desktop third-party apps,Infrastructure Team,Script / config required,"Browsers, Agents and Third-Party Apps",,no,no,,Updated by the software deployment tool

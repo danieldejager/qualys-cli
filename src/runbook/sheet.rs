@@ -70,6 +70,8 @@ pub struct Meta {
     pub notes: Vec<String>,
     /// Superseded and non-running kernel exclusions for the Summary tab.
     pub exclusions: Option<super::exclude::Exclusions>,
+    /// QA warnings, shown as callouts at the top of the Summary.
+    pub warnings: Vec<String>,
 }
 
 pub const HEADER_ROW: u32 = 3;
@@ -465,6 +467,9 @@ impl<'a> Builder<'a> {
         );
         let total = rows.len();
         s.section("1.1 Act today");
+        for w in &self.meta.warnings {
+            s.callout(w);
+        }
         if rows.is_empty() {
             s.callout("No open findings");
         } else {
@@ -1264,7 +1269,7 @@ pub const MASTER_HEADERS: [&str; 14] = [
 ];
 
 /// Add the QA results to the Summary tab.
-pub fn append_qa(s: &mut Sheet, results: &[super::qa::Check]) {
+pub fn append_qa(s: &mut Sheet, results: &[super::qa::Check], warnings: &[String]) {
     s.section("QA checks");
     s.header(&["Check", "Result"]);
     for c in results {
@@ -1274,6 +1279,12 @@ pub fn append_qa(s: &mut Sheet, results: &[super::qa::Check]) {
             format!("FAIL: {}", c.detail)
         };
         s.row(&[&format!("{}. {}", c.id, c.name), &res], St::Body);
+    }
+    if !warnings.is_empty() {
+        s.section("QA warnings (do not block saving)");
+        for w in warnings {
+            s.sentence(w);
+        }
     }
 }
 

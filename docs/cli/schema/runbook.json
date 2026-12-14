@@ -271,6 +271,13 @@
             "string",
             "null"
           ]
+        },
+        "warnings": {
+          "description": "QA warnings: they do not fail QA or block saving, but say why the workbook may be incomplete (built-in example rules in use, an empty Application Team, or many QIDs that matched no rule).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -282,7 +289,8 @@
         "phases",
         "qa",
         "selector",
-        "severities"
+        "severities",
+        "warnings"
       ],
       "type": "object"
     }

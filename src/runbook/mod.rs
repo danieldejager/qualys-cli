@@ -258,6 +258,10 @@ pub struct WorkbookDoc {
     pub phases: Vec<CountRow>,
     pub qa: Vec<qa::Check>,
     pub notes: Vec<String>,
+    /// QA warnings: they do not fail QA or block saving, but say why the
+    /// workbook may be incomplete (built-in example rules in use, an empty
+    /// Application Team, or many QIDs that matched no rule).
+    pub warnings: Vec<String>,
     pub truncated: Option<String>,
     // Described on the type: a doc comment here would wrap the reference.
     pub exclusions: exclude::Exclusions,
@@ -355,6 +359,7 @@ pub fn summarise(
         phases,
         qa: Vec::new(),
         notes: Vec::new(),
+        warnings: Vec::new(),
         truncated: None,
         exclusions,
     }
@@ -414,12 +419,7 @@ pub fn build_one(
     let out = engine::build(findings, cfg, &opts);
     let date = job.date.clone().unwrap_or_else(today);
     let doc_ref = doc_ref_for(job, cfg, label);
-    if !cfg.defaults_used.is_empty() {
-        notes.push(format!(
-            "Built-in example rules used for missing local files: {}. Run qualys runbook --init-rules and edit them.",
-            cfg.defaults_used.join(", ")
-        ));
-    }
+    let warnings = qa::warnings(&out, cfg);
     if let Some(t) = &truncated {
         notes.push(format!("Data truncated: {t}."));
     }
@@ -431,16 +431,18 @@ pub fn build_one(
         scores: job.scores,
         notes: notes.clone(),
         exclusions: Some(exclusions.clone()),
+        warnings: warnings.clone(),
     };
     let mut sheets = sheet::build(&out, cfg, &meta);
     let checks = qa::run(&out, &sheets, cfg, truncated.as_deref());
-    sheet::append_qa(&mut sheets[0], &checks);
+    sheet::append_qa(&mut sheets[0], &checks, &warnings);
     let qa_failed = checks.iter().any(|c| !c.passed);
     let bytes = xlsx::render(&sheets, &cfg.programme)?;
     let mut doc = summarise(&out, cfg, exclusions);
     doc.selector = label.to_string();
     doc.qa = checks;
     doc.notes = notes;
+    doc.warnings = warnings;
     doc.truncated = truncated;
     let (d, l) = (token(&doc_ref), token(label));
     let day = date.replace('-', "");
@@ -695,6 +697,9 @@ pub fn run(a: &Args, env: &Env, out: &mut dyn std::io::Write) -> Result<Exit, St
                 if h.reopened_included { "included" } else { "excluded" }
             )
             .map_err(w)?;
+            for wn in &d.warnings {
+                writeln!(out, "  QA warning: {wn}").map_err(w)?;
+            }
             for c in d.qa.iter().filter(|c| !c.passed) {
                 writeln!(out, "  QA {} failed: {}: {}", c.id, c.name, c.detail).map_err(w)?;
             }
