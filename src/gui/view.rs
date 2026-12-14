@@ -1156,7 +1156,7 @@ pub mod tests {
         let mut parts = v.split('.');
         let expect = format!("v{}.{}", parts.next().unwrap(), parts.next().unwrap());
         assert_eq!(short_version(), expect);
-        assert_eq!(short_version(), "v1.2");
+        assert_eq!(short_version(), "v1.3");
     }
 
     #[test]
