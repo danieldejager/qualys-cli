@@ -314,7 +314,7 @@ mod tests {
         cfg.profiles.insert(
             "work".into(),
             ProfileFile {
-                url: Some("https://qualysapi.qg2.apps.qualys.com".into()),
+                url: Some("https://qualysapi.example.test".into()),
                 username: Some("alice".into()),
                 timeout_secs: Some(30),
                 verify_tls: Some(false),

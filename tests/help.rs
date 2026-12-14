@@ -94,7 +94,7 @@ fn findings_help_lists_patchable_findings_and_not_reboot() {
             out.contains("qualys findings --host 192.0.2.10 --sev 3,4,5\n"),
             "{form:?}"
         );
-        assert!(out.contains("qualys findings --tag SDC\n"), "{form:?}");
+        assert!(out.contains("qualys findings --tag SITE-B\n"), "{form:?}");
         assert!(out.contains("is_patchable"), "{form:?}");
         assert!(out.contains("PATCHABLE"), "{form:?}");
         assert!(out.contains("Patch Management"), "{form:?}");

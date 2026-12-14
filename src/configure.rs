@@ -720,7 +720,7 @@ mod tests {
             &store,
             &[],
             &ok_tester,
-            "http://bad\nhttps://qualysapi.qg2.apps.qualys.com/\nbob\n30\nno\nhttp://proxy.example:3128\n",
+            "http://bad\nhttps://qualysapi.example.test/\nbob\n30\nno\nhttp://proxy.example:3128\n",
             vec![PW],
             true,
         );
@@ -738,9 +738,7 @@ mod tests {
             true,
         );
         r.result.unwrap();
-        assert!(r
-            .out
-            .contains("API URL [https://qualysapi.qg2.apps.qualys.com]"));
+        assert!(r.out.contains("API URL [https://qualysapi.example.test]"));
         assert!(r.out.contains("Username [bob]"));
         assert!(r
             .out

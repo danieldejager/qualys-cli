@@ -1165,7 +1165,7 @@ pub mod tests {
         app.screen = Screen::Findings;
         app.findings_view = true;
         app.findings_host = Some("192.0.2.10".into());
-        app.findings_tags = vec!["SDC".into()];
+        app.findings_tags = vec!["SITE-B".into()];
         app.findings_match = "any".into();
         app.finding_rows = vec![crate::findings::FlatRow {
             host_name: "host-a.example.invalid".into(),

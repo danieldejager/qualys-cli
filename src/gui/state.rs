@@ -104,7 +104,7 @@ fn parse_findings(rest: &str) -> Result<Query, String> {
     let rest = rest.trim();
     if rest.is_empty() {
         return Err(
-            "findings: needs a host, tag:Name, or both (findings:192.0.2.10 or findings:tag:SDC)"
+            "findings: needs a host, tag:Name, or both (findings:192.0.2.10 or findings:tag:SITE-B)"
                 .into(),
         );
     }
@@ -136,7 +136,7 @@ fn parse_findings(rest: &str) -> Result<Query, String> {
     }
     if host.is_none() && tags.is_none() {
         return Err(
-            "findings: needs a host, tag:Name, or both (findings:192.0.2.10 or findings:tag:SDC)"
+            "findings: needs a host, tag:Name, or both (findings:192.0.2.10 or findings:tag:SITE-B)"
                 .into(),
         );
     }
@@ -1089,20 +1089,20 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_query("FINDINGS:host-a.example.invalid tag:all:SDC,Web"),
+            parse_query("FINDINGS:host-a.example.invalid tag:all:SITE-B,Web"),
             Ok(Query::Findings {
                 host: Some("host-a.example.invalid".into()),
-                tags: vec!["SDC".into(), "Web".into()],
+                tags: vec!["SITE-B".into(), "Web".into()],
                 match_mode: "all".into(),
                 severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
                 patchable: false,
             })
         );
         assert_eq!(
-            parse_query("findings:tag:SDC"),
+            parse_query("findings:tag:SITE-B"),
             Ok(Query::Findings {
                 host: None,
-                tags: vec!["SDC".into()],
+                tags: vec!["SITE-B".into()],
                 match_mode: "any".into(),
                 severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
                 patchable: false,
@@ -1114,14 +1114,14 @@ mod tests {
         typ(&mut b, "findings:192.0.2.10");
         assert_eq!(b.input, "FINDINGS:192.0.2.10");
         let mut c = App::new();
-        typ(&mut c, "192.168.52.21");
-        assert_eq!(c.input, "192.168.52.21");
+        typ(&mut c, "192.0.2.10");
+        assert_eq!(c.input, "192.0.2.10");
     }
 
     #[test]
     fn findings_search_opens_a_navigable_list() {
         let mut a = App::new();
-        typ(&mut a, "findings:tag:SDC");
+        typ(&mut a, "findings:tag:SITE-B");
         let Action::Fetch { id, query } = a.on_key(key(KeyCode::Enter)) else {
             panic!("enter should fetch");
         };
@@ -1129,7 +1129,7 @@ mod tests {
             query,
             Query::Findings {
                 host: None,
-                tags: vec!["SDC".into()],
+                tags: vec!["SITE-B".into()],
                 match_mode: "any".into(),
                 severities: crate::findings::GUI_DEFAULT_SEV.to_vec(),
                 patchable: false,
@@ -1153,7 +1153,7 @@ mod tests {
             id,
             Ok(Loaded::Findings {
                 host: None,
-                tags: vec!["SDC".into()],
+                tags: vec!["SITE-B".into()],
                 match_mode: "any".into(),
                 rows: vec![row("192.0.2.10", "900001"), row("192.0.2.11", "900002")],
                 truncated: None,

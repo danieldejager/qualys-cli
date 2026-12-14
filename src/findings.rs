@@ -1105,7 +1105,7 @@ mod tests {
             assert!(f.contains(&("use_tags", "1")));
             assert!(f.contains(&("tag_set_by", "name")));
             assert!(f.contains(&("tag_include_selector", "all")));
-            assert!(f.contains(&("tag_set_include", "SDC,Web")));
+            assert!(f.contains(&("tag_set_include", "SITE-B,Web")));
             assert!(f.contains(&("status", "New,Active,Re-Opened")));
             Ok((200, DET.to_string()))
         };
@@ -1116,7 +1116,7 @@ mod tests {
         let out = go(
             &Args {
                 host: Some("host-a".into()),
-                tags: vec!["SDC,Web".into()],
+                tags: vec!["SITE-B,Web".into()],
                 tag_match: Some("all".into()),
                 ..Default::default()
             },
@@ -1206,7 +1206,7 @@ mod tests {
             |_: &Settings, _: &str, _: &str, _: &[(&str, &str)]| Ok((200, kb_xml.into()));
         let out = go(
             &Args {
-                tags: vec!["SDC".into()],
+                tags: vec!["SITE-B".into()],
                 patchable: true,
                 ..Default::default()
             },
@@ -1282,7 +1282,7 @@ mod tests {
         let out = go(
             &Args {
                 host: Some("192.0.2.10".into()),
-                tags: vec!["SDC".into()],
+                tags: vec!["SITE-B".into()],
                 json: true,
                 ..Default::default()
             },
@@ -1295,7 +1295,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
         crate::jsonschema::check_named("findings", &v).unwrap();
         assert_eq!(v["host"], "192.0.2.10");
-        assert_eq!(v["tags"][0], "SDC");
+        assert_eq!(v["tags"][0], "SITE-B");
         assert_eq!(v["tag_match"], "any");
         assert_eq!(v["status"], "New,Active,Re-Opened");
         assert_eq!(v["patchable"], false);
@@ -1363,7 +1363,7 @@ mod tests {
         let det = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
             assert!(!f.iter().any(|(k, _)| *k == "ipv6" || *k == "ips"));
             assert!(f.contains(&("use_tags", "1")));
-            assert!(f.contains(&("tag_set_include", "SDC")));
+            assert!(f.contains(&("tag_set_include", "SITE-B")));
             Ok((200, xml.into()))
         };
         let kb_fetch =
@@ -1371,7 +1371,7 @@ mod tests {
         let out = go(
             &Args {
                 host: Some("2001:db8::10".into()),
-                tags: vec!["SDC".into()],
+                tags: vec!["SITE-B".into()],
                 ..Default::default()
             },
             &det,

@@ -59,7 +59,7 @@ Examples:
   # Open findings for one host (all severities), or for an asset tag
   qualys findings --host 192.0.2.10
   qualys findings --ip 192.0.2.10
-  qualys findings --tag SDC
+  qualys findings --tag SITE-B
 
   # List hosts affected by a CVE (resolved to QIDs first)
   qualys hosts --cve CVE-2024-12345
@@ -324,11 +324,11 @@ Examples:
   # Only KnowledgeBase records with a patch available
   qualys findings --host 192.0.2.10 --patchable
 
-  # Every host with the asset tag SDC
-  qualys findings --tag SDC
+  # Every host with the asset tag SITE-B
+  qualys findings --tag SITE-B
 
   # One host, and only if it has that tag
-  qualys findings --host host-a.example.invalid --tag SDC
+  qualys findings --host host-a.example.invalid --tag SITE-B
 
   # Several tags: repeated or comma separated. any is the default
   qualys findings --tag Web,Database --tag Linux
@@ -338,10 +338,10 @@ Examples:
   qualys findings --host 192.0.2.10 --json
 
   # Write that JSON to a file. -o implies --json
-  qualys findings --tag SDC -o findings.json
+  qualys findings --tag SITE-B -o findings.json
 
   # Another profile, with the request URL on stderr (never the password)
-  qualys findings --profile eu --tag SDC --verbose
+  qualys findings --profile eu --tag SITE-B --verbose
 
 Host List Detection is called with status New, Active, Re-Opened.
 By default every open detection is listed (all severities). --sev
@@ -441,8 +441,8 @@ Examples:
 
   # Inside the screen, type an IPv4/IPv6 address or hostname and press
   # Enter for open findings severity 3 to 5. findings:192.0.2.10 or
-  # findings:tag:SDC does the same. findings:host-a.example.invalid
-  # tag:SDC combines a host and a tag. There is no reboot checkbox.
+  # findings:tag:SITE-B does the same. findings:host-a.example.invalid
+  # tag:SITE-B combines a host and a tag. There is no reboot checkbox.
 
   # Use another profile
   qualys gui --profile eu
