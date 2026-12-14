@@ -809,7 +809,8 @@ pub fn load(config_dir: &Path, rules_dir: &Path) -> Result<RunbookConfig, String
 /// The built-in examples, parsed, for tests.
 #[cfg(test)]
 pub fn builtin() -> RunbookConfig {
-    let dir = PathBuf::from("<built-in>");
+    // A folder that never exists, so every file falls back to the example.
+    let dir = PathBuf::from("target-runbook-builtin-examples-not-on-disk");
     let mut cfg = load(&dir.join("none"), &dir.join("none")).expect("built-in examples parse");
     cfg.sites = parse_sites(example("sites.toml"), "built-in sites.toml").expect("sites");
     cfg
