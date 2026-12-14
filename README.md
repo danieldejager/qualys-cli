@@ -2,7 +2,7 @@
 
 A terminal tool for Qualys. Look up QIDs and CVEs, list affected hosts and open findings, follow severity trends, browse it all in a full-screen terminal UI, and build a patch remediation workbook (Excel) for a site or a set of asset tags.
 
-Version 1.3.0. Works on Linux x86_64, macOS (Apple Silicon and Intel) and Windows x86_64.
+Version 1.3.1. Works on Linux x86_64, macOS (Apple Silicon and Intel) and Windows x86_64.
 
 Qualys is a trademark of its owner. This is an independent, unofficial tool and is not affiliated with, endorsed by or sponsored by Qualys, Inc. It only calls the documented Qualys API.
 
@@ -27,13 +27,13 @@ All hosts, IPs, tags and sites in this file are invented examples (`host01.examp
 
 ## Install
 
-Download from the [v1.3.0 release](https://github.com/danieldejager/qualys-cli/releases/tag/v1.3.0). It has four assets:
+Download from the [v1.3.1 release](https://github.com/danieldejager/qualys-cli/releases/tag/v1.3.1). It has four assets:
 
 | Asset | Contents |
 | --- | --- |
-| `qualys-v1.3.0-macos-universal.tar.gz` | One macOS `qualys` binary with arm64 and x86_64 slices, signed with a Developer ID Application certificate and notarised by Apple, plus `LICENSE` and `README.md` |
-| `qualys-v1.3.0-linux-x86_64.tar.gz` | Linux x86_64 `qualys` (links libdbus for Secret Service), plus `LICENSE` and `README.md` |
-| `qualys-v1.3.0-windows-x86_64.zip` | Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md` |
+| `qualys-v1.3.1-macos-universal.tar.gz` | One macOS `qualys` binary with arm64 and x86_64 slices, signed with a Developer ID Application certificate and notarised by Apple, plus `LICENSE` and `README.md` |
+| `qualys-v1.3.1-linux-x86_64.tar.gz` | Linux x86_64 `qualys` (links libdbus for Secret Service), plus `LICENSE` and `README.md` |
+| `qualys-v1.3.1-windows-x86_64.zip` | Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md` |
 | `SHA256SUMS` | SHA-256 of the three archives |
 
 Each archive unpacks to a folder with the same name as the archive.
@@ -41,11 +41,11 @@ Each archive unpacks to a folder with the same name as the archive.
 ### macOS (signed and notarised)
 
 ```
-curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.3.0/qualys-v1.3.0-macos-universal.tar.gz
-curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.3.0/SHA256SUMS
+curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.3.1/qualys-v1.3.1-macos-universal.tar.gz
+curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.3.1/SHA256SUMS
 grep macos-universal SHA256SUMS | shasum -a 256 -c -
-tar -xzf qualys-v1.3.0-macos-universal.tar.gz
-cd qualys-v1.3.0-macos-universal
+tar -xzf qualys-v1.3.1-macos-universal.tar.gz
+cd qualys-v1.3.1-macos-universal
 codesign --verify --strict --verbose=2 ./qualys
 lipo -info ./qualys
 ./qualys --version
@@ -53,10 +53,10 @@ lipo -info ./qualys
 
 What to expect:
 
-- `shasum` prints `qualys-v1.3.0-macos-universal.tar.gz: OK`.
+- `shasum` prints `qualys-v1.3.1-macos-universal.tar.gz: OK`.
 - `codesign --verify --strict --verbose=2 ./qualys` prints `valid on disk` and `satisfies its Designated Requirement`. `codesign --display --verbose=4 ./qualys` shows the Developer ID Application authority and the hardened runtime.
 - `lipo -info` lists `x86_64 arm64`.
-- `./qualys --version` prints `qualys 1.3.0`.
+- `./qualys --version` prints `qualys 1.3.1`.
 
 A bare executable cannot hold a stapled ticket, so Gatekeeper checks the notarisation ticket online the first time a downloaded copy runs. Move the binary somewhere on your PATH, for example `sudo mv ./qualys /usr/local/bin/`.
 
@@ -64,15 +64,15 @@ A bare executable cannot hold a stapled ticket, so Gatekeeper checks the notaris
 
 ```
 grep linux-x86_64 SHA256SUMS | sha256sum -c -
-tar -xzf qualys-v1.3.0-linux-x86_64.tar.gz
-./qualys-v1.3.0-linux-x86_64/qualys --version
+tar -xzf qualys-v1.3.1-linux-x86_64.tar.gz
+./qualys-v1.3.1-linux-x86_64/qualys --version
 ```
 
 The binary needs libdbus at run time (present on desktop distributions). Without a Secret Service daemon, supply the password with `QUALYS_PASSWORD`.
 
 ### Windows
 
-Unpack `qualys-v1.3.0-windows-x86_64.zip` and run `qualys.exe` from PowerShell or Windows Terminal. Check the archive with `Get-FileHash .\qualys-v1.3.0-windows-x86_64.zip -Algorithm SHA256` against `SHA256SUMS`. If SmartScreen appears, choose More info, then Run anyway.
+Unpack `qualys-v1.3.1-windows-x86_64.zip` and run `qualys.exe` from PowerShell or Windows Terminal. Check the archive with `Get-FileHash .\qualys-v1.3.1-windows-x86_64.zip -Algorithm SHA256` against `SHA256SUMS`. If SmartScreen appears, choose More info, then Run anyway.
 
 ## Configure and credentials
 
