@@ -36,12 +36,14 @@ See `CONTRIBUTING.md` and `SECURITY.md`.
 
 ## Release archives
 
-A push of a `v*` tag builds three archives and `SHA256SUMS`, then opens a draft prerelease (not marked latest):
+A push of a `v*` tag builds the archives and installers below plus `SHA256SUMS`, then publishes a GitHub release:
 
 - `qualys-<tag>-linux-x86_64.tar.gz`: Linux x86_64 `qualys`, plus `LICENSE` and `README.md`. The binary links libdbus for Secret Service.
-- `qualys-<tag>-windows-x86_64.zip`: Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md`.
-- `qualys-<tag>-macos-universal.tar.gz`: one macOS `qualys` binary with arm64 and x86_64 slices, plus `LICENSE` and `README.md`.
-- `SHA256SUMS`: SHA-256 of those three archives.
+- `qualys-<tag>-windows-x86_64.msi`: Windows installer. Places `qualys.exe` under `Program Files\qualys-cli` and appends that folder to the system `PATH`.
+- `qualys-<tag>-windows-x86_64.zip`: Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md` (portable; no PATH change).
+- `qualys-<tag>-macos-universal.dmg`: macOS installer disk image. Open it and run `Install qualys-cli.pkg` to place `qualys` at `/usr/local/bin/qualys` (replacing any existing `qualys` or `qualys-cli` there).
+- `qualys-<tag>-macos-universal.tar.gz`: one macOS `qualys` binary with arm64 and x86_64 slices, plus `LICENSE` and `README.md` (portable).
+- `SHA256SUMS`: SHA-256 of those archives and installers.
 
 ## Help and examples (rule for every command)
 
@@ -332,6 +334,6 @@ Keystores cannot be listed, so the CLI checks the account of every profile in `c
 
 Logout does not prompt because it removes only credentials that `qualys configure` can store again.
 
-The program itself is never deleted. Uninstall prints the command for your platform, for example `rm '/usr/local/bin/qualys'`, or on Windows `Remove-Item -LiteralPath 'C:\Tools\qualys.exe'` run from PowerShell after the command has exited (a running .exe is locked). Also remove any PATH entry you added.
+The program itself is never deleted. Uninstall prints the command for your platform, for example `rm '/usr/local/bin/qualys'` (also the path used by the macOS `.pkg` installer), or on Windows uninstall the MSI from Apps & features (or `Remove-Item` for a portable `.exe`). A running `.exe` is locked, so stop it first. The MSI removes its system `PATH` entry on uninstall.
 
 On Linux without a Secret Service daemon (headless servers) the keystore cannot be checked; uninstall lists it as "could not check", removes the files and exits 1. A password given only through `QUALYS_PASSWORD` is not stored, so unset it in your shell.
