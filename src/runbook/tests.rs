@@ -682,19 +682,7 @@ fn tab_names_cut_on_character_boundaries() {
 }
 
 #[test]
-fn invalid_zero_day_regex_is_a_warning_not_an_error() {
-    let mut w = Vec::new();
-    assert!(conf::zero_day_regex("no vendor patch", &mut w).is_some());
-    assert!(conf::zero_day_regex("", &mut w).is_none());
-    assert!(w.is_empty());
-    assert!(conf::zero_day_regex("no patch (", &mut w).is_none());
-    assert_eq!(w.len(), 1);
-    assert!(
-        w[0].contains("zero_day_regex is not a valid pattern"),
-        "{}",
-        w[0]
-    );
-    // Through the loader and into the workbook notes.
+fn invalid_zero_day_regex_is_a_config_error() {
     let d = tempfile::tempdir().unwrap();
     let rules = d.path().join("runbook");
     std::fs::create_dir_all(&rules).unwrap();
@@ -715,20 +703,63 @@ fn invalid_zero_day_regex_is_a_warning_not_an_error() {
         .collect::<Vec<_>>()
         .join("\n");
     std::fs::write(rules.join("programme.toml"), bad).unwrap();
-    let cfg = conf::load(d.path(), &rules).unwrap();
-    assert!(cfg.zero_day_re.is_none());
-    assert_eq!(cfg.warnings.len(), 1);
-    let b = build_one(
-        csvin::load(Path::new(CSV)).unwrap(),
-        &job(d.path()),
-        &cfg,
-        "SITE-A",
-        "t",
-        None,
-        vec![],
-        None,
-    )
-    .unwrap();
-    assert!(b.doc.notes.iter().any(|n| n.contains("zero_day_regex")));
-    assert!(!b.qa_failed, "{:?}", b.doc.qa);
+    let e = conf::load(d.path(), &rules).unwrap_err();
+    assert!(e.contains("invalid zero_day_regex"), "{e}");
+    assert!(e.contains("programme.toml"), "{e}");
+}
+
+#[test]
+fn auth_failure_stops_a_multi_site_run_at_once() {
+    let (d, path, store) = setup();
+    let calls = std::cell::RefCell::new(Vec::<String>::new());
+    let post = |p: &str, _s: &Settings, _u: &str, _pw: &str, f: &[(&str, &str)]| {
+        let tag = f
+            .iter()
+            .find(|(k, _)| *k == "tag_set_include")
+            .map(|(_, v)| v.to_string())
+            .unwrap_or_default();
+        calls.borrow_mut().push(format!("{p} {tag}"));
+        Ok(api::Reply {
+            status: 401,
+            body: String::new(),
+            rate: crate::conntest::last_rate_headers(),
+        })
+    };
+    let env_fn = |_: &str| None;
+    let sleep = |_: Duration| {};
+    let env = Env {
+        config_path: path.clone(),
+        env: &env_fn,
+        store: &store,
+        post: &post,
+        sleep: &sleep,
+    };
+    let a = Args {
+        sites: vec!["all".into()],
+        out_dir: Some(d.path().join("o")),
+        json: true,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    assert_eq!(run(&a, &env, &mut out).unwrap(), Exit::Failed);
+    // One request for the first site, none for SITE-B.
+    assert_eq!(calls.borrow().len(), 1, "{:?}", calls.borrow());
+    assert!(calls.borrow()[0].ends_with(" SITE-A"));
+    let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["workbooks"].as_array().unwrap().len(), 0);
+    assert_eq!(v["failures"][0]["selector"], "SITE-A");
+    assert!(v["failures"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("HTTP 401"));
+    assert_eq!(v["failures"][1]["selector"], "SITE-B");
+    assert!(v["failures"][1]["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("not attempted"));
+    assert!(
+        !d.path().join("o").exists() || std::fs::read_dir(d.path().join("o")).unwrap().count() == 0
+    );
+    // Other errors still save the rest (see site_all_saves_good_sites_and_reports_failed_ones).
+    assert!(!api::is_auth_error("HTTP 500 from the API"));
 }

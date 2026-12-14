@@ -267,7 +267,7 @@ qualys runbook --site SITE-A --json
 A site code is exactly the Qualys asset tag name. There is no mapping layer.
 
 - `--site SITE-A` selects hosts carrying the tag `SITE-A`, exactly like `--tag SITE-A`, and also labels the workbook and its file name with the site. `--site` is repeatable and comma separated; each site gets its own workbook. A site does not have to be listed in `sites.toml`.
-- `--site all` writes one workbook per site listed in `sites.toml`. If a site fails (for example an API error), the other sites are still saved, the failed sites are reported (and listed under `failures` with `--json`), and the command exits 1.
+- `--site all` writes one workbook per site listed in `sites.toml`. If a site fails (for example an API error), the other sites are still saved, the failed sites are reported (and listed under `failures` with `--json`), and the command exits 1. An authentication failure (HTTP 401) stops the run at once, so the same credentials are not retried for every remaining site; the remaining sites are listed as not attempted.
 - `--tag` is repeatable and comma separated and builds one workbook for all hosts with any of the tags (`--tag-match all` for hosts with every tag).
 - `--site` and `--tag` cannot be combined.
 
@@ -333,7 +333,7 @@ All decisions live in local files in the rules folder (default `runbook/` beside
 | `eol.toml` | End-of-life decisions by product regex: owner, decision, target and compensating control |
 | `commands.toml` | The only commands allowed in run sheets, per OS group (matched on the host OS), with stage and status. Anything without a configured command shows `NO VERIFIED COMMAND - owner to confirm` |
 | `registry.toml` | Configuration change blocks for specific QIDs: current and target state, check, back up, audit, apply, verify, rollback and caution |
-| `programme.toml` | Document reference, footer, severity labels, palette, fonts, zero-day text pattern, phase definitions, governance roles, lifecycle notes and product family notes. An invalid zero-day pattern is reported as a warning and in the workbook notes, and zero-day matching then uses only the Qualys No_Patch threat indicator |
+| `programme.toml` | Document reference, footer, severity labels, palette, fonts, zero-day text pattern, phase definitions, governance roles, lifecycle notes and product family notes |
 | `hosts.toml` | Confirmed OT hosts (never inferred) and per-host ring and role. Hosts with no ring get a proposed ring from hostname tokens |
 
 ### The workbook

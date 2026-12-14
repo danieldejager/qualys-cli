@@ -424,7 +424,6 @@ pub fn build_one(
             cfg.defaults_used.join(", ")
         ));
     }
-    notes.extend(cfg.warnings.iter().cloned());
     if let Some(t) = &truncated {
         notes.push(format!("Data truncated: {t}."));
     }
@@ -505,9 +504,6 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
         .clone()
         .unwrap_or_else(|| conf::default_rules_dir(&env.config_path));
     let cfg = conf::load(&config_dir, &rules_dir)?;
-    for w in &cfg.warnings {
-        progress(&format!("warning: {w}"));
-    }
     let many = job.selections.len() > 1;
     let mut failures: Vec<Failure> = Vec::new();
     let site_of = |code: &str| cfg.sites.iter().find(|s| s.tag == code).cloned();
@@ -574,7 +570,7 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                 env.store,
             )?;
             password = pw.clone();
-            for sel in &job.selections {
+            for (i, sel) in job.selections.iter().enumerate() {
                 let (tags, m) = sel.tags();
                 let label = sel.label();
                 progress(&format!("Pulling detections for {label}"));
@@ -592,6 +588,19 @@ pub fn execute(job: &Job, env: &Env, progress: &mut dyn FnMut(&str)) -> Result<E
                 };
                 let pulled = match pulled {
                     Ok(p) => p,
+                    Err(e) if api::is_auth_error(&e) => {
+                        // Stop at once: retrying the other selections with the
+                        // same credentials could lock the account.
+                        record_failure(many, &label, e, &mut failures, progress)?;
+                        for rest in &job.selections[i + 1..] {
+                            failures.push(Failure {
+                                selector: rest.label(),
+                                error: "not attempted: run stopped after an authentication failure"
+                                    .into(),
+                            });
+                        }
+                        break;
+                    }
                     Err(e) => {
                         record_failure(many, &label, e, &mut failures, progress)?;
                         continue;

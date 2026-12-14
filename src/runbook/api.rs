@@ -117,6 +117,12 @@ impl Client<'_> {
     }
 }
 
+/// True for an HTTP 401 from Qualys. A multi-site run stops on it instead of
+/// trying the same credentials again for every remaining site.
+pub fn is_auth_error(e: &str) -> bool {
+    e.starts_with(&conntest::TestError::AuthFailed.to_string())
+}
+
 /// Seconds to wait before the retry: X-RateLimit-ToWait-Sec, capped.
 pub fn wait_secs(rate: &RateHeaders) -> u64 {
     rate.to_wait_sec
