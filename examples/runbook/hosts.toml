@@ -1,0 +1,10 @@
+# qualys runbook: host facts (SYNTHETIC EXAMPLE).
+# ot_hosts lists confirmed OT/SIS host keys only; never inferred.
+# Hosts with no ring get a proposed ring from hostname tokens.
+
+ot_hosts = ["host06.example.test"]
+
+[host."host01.example.test"]
+ring = "UAT"
+role = "Web tier"
+internet_facing = true

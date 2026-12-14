@@ -1,6 +1,6 @@
 use crate::{
-    banner, config, configure, conntest, docsview, findings, gui, hosts, jsonout, kb, secrets,
-    trend, uninstall,
+    banner, config, configure, conntest, docsview, findings, gui, hosts, jsonout, kb, runbook,
+    secrets, trend, uninstall,
 };
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
@@ -49,6 +49,9 @@ enum Command {
     /// List open findings for a host or an asset tag
     #[command(after_long_help = FINDINGS_EXAMPLES)]
     Findings(FindingsCmd),
+    /// Build a patch remediation workbook (Excel) for a site or asset tags
+    #[command(after_long_help = RUNBOOK_EXAMPLES)]
+    Runbook(RunbookCmd),
     /// Full-screen lookup by QID, CVE, IP, hostname or tag
     #[command(after_long_help = GUI_EXAMPLES)]
     Gui(GuiCmd),
@@ -196,6 +199,35 @@ Examples:
 
   # Write that JSON to a file instead of stdout
   qualys kb --qid 6600963 --output qid.json";
+
+const RUNBOOK_EXAMPLES: &str = "\
+Examples:
+  # Workbook for one site. A site code is the Qualys asset tag name
+  qualys runbook --site SITE-A
+
+  # One workbook per site listed in sites.toml (beside config.toml)
+  qualys runbook --site all
+  qualys runbook --list-sites
+
+  # Hosts with any of these tags (repeatable, comma separated)
+  qualys runbook --tag Web-Tier --tag SITE-B
+  qualys runbook --tag Web-Tier,SITE-B --tag-match all
+
+  # Only severity 5, include Re-Opened findings, add ARS, ACS and TruRisk
+  qualys runbook --site SITE-A --sev 5 --include-reopened --scores
+
+  # Offline: build from a Qualys scan report CSV export
+  qualys runbook --from-csv scan_report.csv --site SITE-A
+
+  # Choose the file or folder; never overwrites unless --force
+  qualys runbook --site SITE-A --xlsx runbook-site-a.xlsx --force
+  qualys runbook --site all --out-dir reports
+
+  # Copy the example rule files to edit them (in the config folder)
+  qualys runbook --init-rules
+
+  # Summary as one JSON document, workbook path included
+  qualys runbook --site SITE-A --json";
 
 const HOSTS_EXAMPLES: &str = "\
 Examples:
@@ -641,6 +673,72 @@ struct HostsCmd {
 }
 
 #[derive(ClapArgs)]
+struct RunbookCmd {
+    /// Asset tag name (repeatable, comma separated). Hosts with any of the
+    /// tags are included (see --tag-match)
+    #[arg(long, value_name = "NAME[,NAME...]", conflicts_with = "site")]
+    tag: Vec<String>,
+    /// Site code, which is the Qualys asset tag name (repeatable, comma
+    /// separated), or "all" for every site in sites.toml. One workbook per site
+    #[arg(long, value_name = "TAG|all")]
+    site: Vec<String>,
+    /// How several --tag names match a host: any (default) or all
+    #[arg(long, value_name = "any|all")]
+    tag_match: Option<String>,
+    /// Build from a Qualys scan report CSV export instead of the API. With
+    /// --tag or --site, rows are kept by the Associated Tags column
+    #[arg(long, value_name = "FILE")]
+    from_csv: Option<PathBuf>,
+    /// Severities to include, 3 to 5 only: list or range (default 3-5)
+    #[arg(long, value_name = "SEV[,SEV...]|3-5")]
+    sev: Option<String>,
+    /// Count Re-Opened findings in the workbook (default: listed but excluded)
+    #[arg(long)]
+    include_reopened: bool,
+    /// Detection type: confirmed (default), potential or both
+    #[arg(long = "type", value_name = "confirmed|potential|both")]
+    vtype: Option<String>,
+    /// Add ARS, ACS and TruRisk columns (one extra Host List call per 500 hosts)
+    #[arg(long)]
+    scores: bool,
+    /// Folder with the rule files (default: runbook folder beside config.toml)
+    #[arg(long, value_name = "DIR")]
+    rules_dir: Option<PathBuf>,
+    /// Document reference for the footer and file name (default from
+    /// programme.toml)
+    #[arg(long, value_name = "TEXT")]
+    doc_ref: Option<String>,
+    /// Workbook file to write (one selection only)
+    #[arg(long, value_name = "FILE", conflicts_with = "out_dir")]
+    xlsx: Option<PathBuf>,
+    /// Folder for the workbooks (default: current folder)
+    #[arg(long, value_name = "DIR")]
+    out_dir: Option<PathBuf>,
+    /// Replace an existing workbook, or with --init-rules existing rule files
+    #[arg(long)]
+    force: bool,
+    /// Save the workbook even when a QA check fails (exit code is still 1)
+    #[arg(long)]
+    allow_qa_fail: bool,
+    /// Hosts per detection page (truncation_limit), 1 to 10000 (default 1000)
+    #[arg(long)]
+    limit: Option<u32>,
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// Print the site tags from sites.toml and exit
+    #[arg(long)]
+    list_sites: bool,
+    /// Write the example rule files and sites.toml for editing, then exit
+    #[arg(long)]
+    init_rules: bool,
+    /// Print each request and the rate-limit headers to stderr (never
+    /// credentials)
+    #[arg(long, short = 'v')]
+    verbose: bool,
+}
+
+#[derive(ClapArgs)]
 struct KbCmd {
     /// List the given QIDs (optional; same as without it)
     #[arg(long)]
@@ -822,6 +920,7 @@ pub fn main() -> ExitCode {
         Command::Kb(k) => return run_kb(k, json, output),
         Command::Hosts(h) => return run_hosts(h, json, output),
         Command::Findings(f) => return run_findings(f, json, output),
+        Command::Runbook(r) => return run_runbook(r, json, output),
         Command::Gui(g) => {
             // The picture is drawn inside the screen. gui checks the TTY.
             // --json, --plain, --no-banner and NO_COLOR still hide it, and
@@ -991,6 +1090,55 @@ fn hosts_mode(h: &HostsCmd) -> Result<bool, (clap::error::ErrorKind, String)> {
         )),
         (Some(None), false, _) => Ok(true),
         _ => Ok(false),
+    }
+}
+
+fn run_runbook(r: RunbookCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => return fail(json, &e),
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let post = runbook::api::live_poster;
+    let sleep = |d: std::time::Duration| std::thread::sleep(d);
+    let renv = runbook::Env {
+        config_path,
+        env: &env,
+        store: &store,
+        post: &post,
+        sleep: &sleep,
+    };
+    let args = runbook::Args {
+        profile: r.profile,
+        tags: r.tag,
+        sites: r.site,
+        from_csv: r.from_csv,
+        tag_match: r.tag_match,
+        sev: r.sev,
+        include_reopened: r.include_reopened,
+        vtype: r.vtype,
+        scores: r.scores,
+        rules_dir: r.rules_dir,
+        doc_ref: r.doc_ref,
+        xlsx: r.xlsx,
+        out_dir: r.out_dir,
+        force: r.force,
+        allow_qa_fail: r.allow_qa_fail,
+        limit: r.limit,
+        list_sites: r.list_sites,
+        init_rules: r.init_rules,
+        verbose: r.verbose,
+        json,
+        output,
+    };
+    match runbook::run(&args, &renv, &mut io::stdout()) {
+        Ok(runbook::Exit::Ok) => ExitCode::SUCCESS,
+        Ok(runbook::Exit::QaFailed) => ExitCode::FAILURE,
+        Err(e) => match e.strip_prefix("usage: ") {
+            Some(m) => usage(json, m),
+            None => fail(json, &e),
+        },
     }
 }
 
@@ -1219,6 +1367,7 @@ mod tests {
             KB_EXAMPLES,
             HOSTS_EXAMPLES,
             FINDINGS_EXAMPLES,
+            RUNBOOK_EXAMPLES,
             GUI_EXAMPLES,
             UNINSTALL_EXAMPLES,
             LOGOUT_EXAMPLES,

@@ -1,0 +1,163 @@
+{
+  "categories": [
+    {
+      "host_actions": 5,
+      "name": "Example Runtime",
+      "qids": 3
+    },
+    {
+      "host_actions": 3,
+      "name": "Browsers, Agents and Third-Party Apps",
+      "qids": 1
+    },
+    {
+      "host_actions": 3,
+      "name": "Registry / Hardening Configuration",
+      "qids": 2
+    },
+    {
+      "host_actions": 3,
+      "name": "Windows OS Patching",
+      "qids": 1
+    },
+    {
+      "host_actions": 2,
+      "name": "EOL / Obsolete Software",
+      "qids": 2
+    },
+    {
+      "host_actions": 2,
+      "name": "Linux OS Patching",
+      "qids": 2
+    },
+    {
+      "host_actions": 1,
+      "name": "Other / Needs Review",
+      "qids": 1
+    },
+    {
+      "host_actions": 1,
+      "name": "Zero-Day (No Vendor Patch)",
+      "qids": 1
+    }
+  ],
+  "headline": {
+    "duplicates": 1,
+    "flagged": 6,
+    "host_actions": 20,
+    "ot_servers": 1,
+    "qids": 13,
+    "reopened": 1,
+    "reopened_included": false,
+    "servers": 6,
+    "source_rows": 23
+  },
+  "notes": [],
+  "output": null,
+  "owner_method": [
+    {
+      "host_actions": 7,
+      "method": "Script / config required",
+      "owner": "Infrastructure Team",
+      "qids": 4
+    },
+    {
+      "host_actions": 5,
+      "method": "Standard OS patching",
+      "owner": "Infrastructure Team",
+      "qids": 3
+    },
+    {
+      "host_actions": 3,
+      "method": "Standard OS patching",
+      "owner": "Application Team",
+      "qids": 2
+    },
+    {
+      "host_actions": 2,
+      "method": "Remove EOL runtime",
+      "owner": "Application Team",
+      "qids": 1
+    },
+    {
+      "host_actions": 1,
+      "method": "EOL Runbook",
+      "owner": "Application Team",
+      "qids": 1
+    },
+    {
+      "host_actions": 1,
+      "method": "EOL Runbook",
+      "owner": "Infrastructure Team",
+      "qids": 1
+    },
+    {
+      "host_actions": 1,
+      "method": "No vendor patch",
+      "owner": "Infrastructure Team",
+      "qids": 1
+    }
+  ],
+  "phases": [
+    {
+      "host_actions": 3,
+      "name": "P0",
+      "qids": 1
+    },
+    {
+      "host_actions": 3,
+      "name": "P1",
+      "qids": 2
+    },
+    {
+      "host_actions": 3,
+      "name": "P2",
+      "qids": 1
+    },
+    {
+      "host_actions": 2,
+      "name": "P3",
+      "qids": 2
+    },
+    {
+      "host_actions": 2,
+      "name": "P6",
+      "qids": 1
+    },
+    {
+      "host_actions": 2,
+      "name": "P7",
+      "qids": 2
+    },
+    {
+      "host_actions": 1,
+      "name": "P8",
+      "qids": 1
+    },
+    {
+      "host_actions": 4,
+      "name": "FT",
+      "qids": 4
+    }
+  ],
+  "qa": [],
+  "selector": "Web-Tier",
+  "severities": [
+    {
+      "host_actions": 7,
+      "name": "5 Urgent",
+      "qids": 4
+    },
+    {
+      "host_actions": 7,
+      "name": "4 Critical",
+      "qids": 4
+    },
+    {
+      "host_actions": 6,
+      "name": "3 Serious",
+      "qids": 5
+    }
+  ],
+  "truncated": null
+}

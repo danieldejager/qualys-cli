@@ -31,6 +31,7 @@ const SUBCOMMANDS: &[&str] = &[
     "kb",
     "hosts",
     "findings",
+    "runbook",
     "gui",
     "uninstall",
     "logout",

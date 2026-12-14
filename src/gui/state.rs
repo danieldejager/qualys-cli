@@ -232,6 +232,7 @@ pub enum Screen {
     HostDetail,
     Findings,
     FindingDetail,
+    Runbook,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +256,10 @@ pub enum Action {
     ExportCsv,
     /// JSON file of those columns.
     ExportJson,
+    /// F2: read sites.toml and the rules folder, then call open_runbook.
+    OpenRunbook,
+    /// Build the runbook workbooks on a background thread.
+    Runbook(Box<crate::runbook::Job>),
     /// Text for an OSC 52 copy. The host table copies the selected IP.
     /// Host detail copies every IP, one per line.
     Copy(String),
@@ -322,6 +327,8 @@ pub struct App {
     pub page_rows: usize,
     /// E was pressed; the next key picks CSV or JSON.
     pub choosing_export: bool,
+    /// Runbook screen form, kept so ESC and F2 return to the same values.
+    pub runbook: Option<crate::gui::runbook::Form>,
 }
 
 impl Default for App {
@@ -329,6 +336,9 @@ impl Default for App {
         Self::new()
     }
 }
+
+pub const RUNBOOK_HINT: &str =
+    "UP/DOWN field, LEFT/RIGHT or SPACE change, type in text fields, ENTER builds";
 
 pub const SEARCH_HINT: &str =
     "Type a QID, CVE, IP, hostname, tag:Name, or findings:host and press ENTER";
@@ -359,6 +369,7 @@ impl App {
             findings_patchable: false,
             page_rows: 8,
             choosing_export: false,
+            runbook: None,
         }
     }
 
@@ -451,6 +462,10 @@ impl App {
                 _ => Action::None,
             };
         }
+        if self.screen == Screen::Runbook {
+            // Text fields on this screen accept Q, so it handles Q itself.
+            return self.key_runbook(k.code);
+        }
         if let KeyCode::Char('q') | KeyCode::Char('Q') = k.code {
             return Action::Quit;
         }
@@ -464,11 +479,76 @@ impl App {
             Screen::HostDetail => self.key_host(k.code),
             Screen::Findings => self.key_findings(k.code),
             Screen::FindingDetail => self.key_finding(k.code),
+            Screen::Runbook => Action::None,
+        }
+    }
+
+    /// Show the Runbook screen. Keeps earlier form values; refreshes the
+    /// sites and rules folder read by the run loop.
+    pub fn open_runbook(&mut self, setup: crate::gui::runbook::Setup) {
+        let problem = setup.problem.clone();
+        match &mut self.runbook {
+            Some(f) if !f.running => {
+                if f.site_sel >= setup.sites.len() {
+                    f.site_sel = 0;
+                }
+                f.setup = setup;
+            }
+            Some(_) => {}
+            None => self.runbook = Some(crate::gui::runbook::Form::new(setup)),
+        }
+        self.screen = Screen::Runbook;
+        match problem {
+            Some(p) => self.error(p),
+            None => self.info(RUNBOOK_HINT),
+        }
+    }
+
+    fn key_runbook(&mut self, code: KeyCode) -> Action {
+        use crate::gui::runbook::FormAction;
+        let Some(f) = self.runbook.as_mut() else {
+            self.new_search();
+            return Action::None;
+        };
+        match f.on_key(code) {
+            FormAction::None => Action::None,
+            FormAction::Quit => Action::Quit,
+            FormAction::Back => {
+                self.new_search();
+                Action::None
+            }
+            FormAction::Invalid(e) => {
+                self.error(e);
+                Action::None
+            }
+            FormAction::Run(job) => {
+                self.status = "Building the runbook...".into();
+                self.status_kind = StatusKind::Loading;
+                Action::Runbook(job)
+            }
+        }
+    }
+
+    /// A progress line from the background run.
+    pub fn runbook_progress(&mut self, line: &str) {
+        if let Some(f) = self.runbook.as_mut() {
+            f.on_progress(line);
+        }
+    }
+
+    /// The background run ended.
+    pub fn runbook_done(&mut self, result: Result<Vec<String>, String>) {
+        if let Some(f) = self.runbook.as_mut() {
+            match f.on_done(result) {
+                Ok(m) => self.info(m),
+                Err(e) => self.error(e),
+            }
         }
     }
 
     fn key_search(&mut self, code: KeyCode) -> Action {
         match code {
+            KeyCode::F(2) if !self.loading() => Action::OpenRunbook,
             KeyCode::Enter => {
                 if self.loading() {
                     return Action::None;

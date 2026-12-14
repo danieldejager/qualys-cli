@@ -1,125 +1,107 @@
 # qualys-cli
 
-A terminal tool for looking up a Qualys QID, showing its CVEs and the affected hosts, with a retro DOS look and a hacking-tool style banner.
+A terminal tool for Qualys. Look up QIDs and CVEs, list affected hosts and open findings, follow severity trends, browse it all in a full-screen terminal UI, and build a patch remediation workbook (Excel) for a site or a set of asset tags.
 
-## Status
-
-Version 1.2.1. `qualys --version` prints the version from Cargo.toml. `qualys configure`, `qualys kb`, `qualys hosts` (QID, CVE, asset tag and `--status`), `qualys findings` (open findings for a host or asset tag; all severities by default, optional `--sev` and `--patchable`) and `qualys gui` are implemented. The command reference is `docs/cli/qualys.md`. The Qualys calls this program makes are described in `docs/api/qualys-api.yaml`, with an offline page at `docs/api/index.html`. `qualys docs api` (or `qualys swagger show`) writes that page from the binary and opens it. `qualys docs cli` does the same for the command reference. `--path-only` prints the HTML path and does not open a browser. A picture banner from `docs/design/` is printed on a terminal on the first run only. Later runs hide it. `--banner` shows it again. `--no-banner`, `--plain`, `--json` and `NO_COLOR` still hide it, and those runs do not count as the first run. The flag is an empty file named `first_run_done` in the config directory.
-
-## Design decisions so far
-
-- Command shape: `qualys --list --qid 6600963`
-- Works on Ubuntu, macOS and Windows x64 (x86_64-pc-windows-msvc).
-- Endpoints and API settings are fully configurable: config file, then environment variable overrides, then command line flags (lowest to highest precedence).
-- Secrets are stored properly in the OS keychain (macOS Keychain, Linux Secret Service/libsecret, Windows Credential Manager), with an environment variable fallback for headless use. Secrets are never stored in the config file or the repo, and never logged.
-- Highly configurable: colours/theme, columns, banner on/off, plain output mode for piping, export to CSV or JSON.
-- Retro DOS blue theme with double-line borders and a banner built from the logo.
-- One screen interactive view, plus a `--plain` mode.
-
-All hosts and CVEs shown in the mockups under `docs/design/` are example data only.
-
-## Open questions
-
-- Data source: Qualys API vs CSV exports.
-- Qualys platform/region URL.
-- Language: Rust (chosen). ratatui is the leading option for the screen view.
-
-## Licence
-
-MIT. See `LICENSE`. The bundled Swagger UI under `docs/api/vendor/` keeps its own Apache-2.0 licence (`docs/api/vendor/LICENSE`). The crate is not published to crates.io (`publish = false`).
+Version 1.2.1. Works on Linux x86_64, macOS (Apple Silicon and Intel) and Windows x86_64.
 
 Qualys is a trademark of its owner. This is an independent, unofficial tool and is not affiliated with, endorsed by or sponsored by Qualys, Inc. It only calls the documented Qualys API.
 
-## Contributing and security
+All hosts, IPs, tags and sites in this file are invented examples (`host01.example.test`, `192.0.2.x`, `Web-Tier`, `SITE-A`).
 
-See `CONTRIBUTING.md` and `SECURITY.md`.
+## Contents
 
-## Release archives
+- [Install](#install)
+- [Configure and credentials](#configure-and-credentials)
+- [Commands at a glance](#commands-at-a-glance)
+- [Global options, JSON output and exit codes](#global-options-json-output-and-exit-codes)
+- [qualys kb](#qualys-kb-look-up-qids)
+- [qualys hosts](#qualys-hosts-hosts-with-a-qid-cve-or-tag)
+- [qualys hosts --status](#qualys-hosts---status-severity-trend)
+- [qualys findings](#qualys-findings-open-findings-for-a-host-or-tag)
+- [qualys runbook](#qualys-runbook-patch-remediation-workbook)
+- [qualys gui](#qualys-gui-terminal-ui)
+- [qualys docs and qualys swagger](#qualys-docs-and-qualys-swagger)
+- [qualys uninstall and qualys logout](#qualys-uninstall-and-qualys-logout)
+- [Build from source](#build-from-source)
+- [Licence, contributing and security](#licence-contributing-and-security)
 
-A push of a `v*` tag builds three archives and `SHA256SUMS`, then opens a draft prerelease (not marked latest):
+## Install
 
-- `qualys-<tag>-linux-x86_64.tar.gz`: Linux x86_64 `qualys`, plus `LICENSE` and `README.md`. The binary links libdbus for Secret Service.
-- `qualys-<tag>-windows-x86_64.zip`: Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md`.
-- `qualys-<tag>-macos-universal.tar.gz`: one macOS `qualys` binary with arm64 and x86_64 slices, plus `LICENSE` and `README.md`.
-- `SHA256SUMS`: SHA-256 of those three archives.
+Download from the [v1.2.1 release](https://github.com/danieldejager/qualys-cli/releases/tag/v1.2.1). It has four assets:
 
-## Help and examples (rule for every command)
-
-Every command and subcommand must support help in all forms (`qualys help <cmd>`, `qualys <cmd> help`, `qualys <cmd> --help` and `-h`) from the day it is added, and its long help must end with an `Examples:` section of realistic, copy-paste commands that use only options that exist. This is enforced by tests: `every_command_has_examples` walks the whole command tree and fails if any command lacks examples, `every_example_parses` checks each example against the real CLI definition, and `tests/help.rs` checks every help form exits 0 and prints Usage plus Examples. When you add a command, add it to `SUBCOMMANDS` in `tests/help.rs` and give it an `after_long_help` examples block.
-
-## Exit codes
-
-Data and help go to stdout. Errors go to stderr and start with `error:`.
-
-| Code | Meaning |
+| Asset | Contents |
 | --- | --- |
-| 0 | Success. This includes a host list with no hosts, an empty detection body, and `qualys uninstall` when you decline the prompt. |
-| 1 | Operational failure: authentication, HTTP errors, a QID or CVE that was not found, network and TLS errors, a bad value such as an invalid QID, and a partial uninstall. |
-| 2 | Usage. Clap reports an unknown flag or a missing required flag. `qualys uninstall` also exits 2 when it is not on a terminal and `--yes` was not passed, and it does so before deleting anything. |
+| `qualys-v1.2.1-macos-universal.tar.gz` | One macOS `qualys` binary with arm64 and x86_64 slices, signed with a Developer ID Application certificate and notarised by Apple, plus `LICENSE` and `README.md` |
+| `qualys-v1.2.1-linux-x86_64.tar.gz` | Linux x86_64 `qualys` (links libdbus for Secret Service), plus `LICENSE` and `README.md` |
+| `qualys-v1.2.1-windows-x86_64.zip` | Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md` |
+| `SHA256SUMS` | SHA-256 of the three archives |
 
-## JSON output
+Each archive unpacks to a folder with the same name as the archive.
 
-`--json` works on every command. Stdout is one JSON document and nothing else (no banner). `--output FILE` or `-o FILE` writes that document to a file and leaves stdout empty; it implies `--json`. Errors go to stderr. With `--json` they are objects `{"error":"..."}`. `--json` cannot be combined with `--raw`. `qualys gui --json` exits with that error object because the screen is interactive.
-
-`qualys kb --json`, `qualys hosts --qid` or `--cve` or `--status --json`, `qualys findings --json`, `qualys configure --show --json`, and `qualys uninstall` or `logout --json` are the documents. Uninstall and logout report a status object (`command`, `outcome`, `dry_run`, what was found and removed). `qualys hosts --export csv` or `--export json` also writes the host table to a new file (`qid-<QID>-hosts.csv` or `.json`). In the screen, E then C exports CSV and E then J exports JSON.
-
-The keys are the fields the parsers read today (`qid`, `title`, `severity`, `vuln_type`, `cves`, host `ip` / `dns` / `detections`, and the status-trend figures). `severity_label` is the Qualys name for levels 1 to 5: Minimal, Medium, Serious, Critical, Urgent. `configure --show --json` sets `credential_stored` to `stored` or `not stored` and never includes the secret. These keys may change after the API collection is checked against the parsers.
-
-## Build and configure
-
-Requires a Rust toolchain (stable). On Linux, Secret Service support needs the D-Bus development files (`sudo apt install libdbus-1-dev pkg-config` on Ubuntu).
+### macOS (signed and notarised)
 
 ```
-cargo build --release
-./target/release/qualys configure
+curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.2.1/qualys-v1.2.1-macos-universal.tar.gz
+curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.2.1/SHA256SUMS
+grep macos-universal SHA256SUMS | shasum -a 256 -c -
+tar -xzf qualys-v1.2.1-macos-universal.tar.gz
+cd qualys-v1.2.1-macos-universal
+codesign --verify --strict --verbose=2 ./qualys
+lipo -info ./qualys
+./qualys --version
 ```
 
-`qualys configure` asks for, showing current values as defaults on a re-run:
+What to expect:
 
-- API URL (default `https://qualysapi.qualys.com`, must be https, trailing slash removed)
-- Username
-- Password (hidden input, shown as `(stored)` when one already exists; press Enter to keep it)
-- Request timeout in seconds (default 60)
-- Verify TLS certificates (default yes)
-- Proxy URL (optional, http or https proxy)
+- `shasum` prints `qualys-v1.2.1-macos-universal.tar.gz: OK`.
+- `codesign --verify --strict --verbose=2 ./qualys` prints `valid on disk` and `satisfies its Designated Requirement`. `codesign --display --verbose=4 ./qualys` shows the Developer ID Application authority and the hardened runtime.
+- `lipo -info` lists `x86_64 arm64`.
+- `./qualys --version` prints `qualys 1.2.1`.
 
-It then runs a connection test and only saves if the test passes. If the test fails, the reason is printed, nothing is stored and the exit code is non-zero.
+A bare executable cannot hold a stapled ticket, so Gatekeeper checks the notarisation ticket online the first time a downloaded copy runs. Move the binary somewhere on your PATH, for example `sudo mv ./qualys /usr/local/bin/`.
 
-Authentication is HTTP Basic only for now. Gateway (JWT) authentication is planned for a later change.
-
-### Connection test
-
-One read-only request that cannot modify anything:
+### Linux
 
 ```
-POST {url}/api/2.0/fo/knowledge_base/vuln/
-Content-Type: application/x-www-form-urlencoded
-X-Requested-With: qualys-cli
-User-Agent: qualys-cli/<version>
-
-action=list&ids=1
+grep linux-x86_64 SHA256SUMS | sha256sum -c -
+tar -xzf qualys-v1.2.1-linux-x86_64.tar.gz
+./qualys-v1.2.1-linux-x86_64/qualys --version
 ```
 
-HTTP 200 is success. 401 means authentication failed, 403 means the account is authorised but forbidden (check API access on the account), 429 means a rate or concurrency limit was hit. Other statuses, network and TLS errors are reported with a clear message. Redirects are not followed. The response body is not parsed yet.
+The binary needs libdbus at run time (present on desktop distributions). Without a Secret Service daemon, supply the password with `QUALYS_PASSWORD`.
 
-### Flags
+### Windows
+
+Unpack `qualys-v1.2.1-windows-x86_64.zip` and run `qualys.exe` from PowerShell or Windows Terminal. Check the archive with `Get-FileHash .\qualys-v1.2.1-windows-x86_64.zip -Algorithm SHA256` against `SHA256SUMS`. If SmartScreen appears, choose More info, then Run anyway.
+
+## Configure and credentials
+
+```
+qualys configure
+```
+
+`qualys configure` asks for the API URL (default `https://qualysapi.qualys.com`, https only), username, password (hidden), timeout (default 60 s), TLS verification (default on) and an optional proxy. It runs a read-only connection test (`POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&ids=1`) and saves only when the test passes. On a re-run the current values are the defaults; press Enter to keep the stored password.
 
 | Flag | Meaning |
 | --- | --- |
-| `--profile NAME` | Profile to configure (default `QUALYS_PROFILE` or `default`) |
-| `--url URL` | API base URL (https only) |
-| `--username NAME` | API username |
-| `--password-stdin` | Read the password from the first line of stdin |
-| `--timeout SECONDS` | Request timeout |
+| `--profile <PROFILE>` | Profile to configure (default `QUALYS_PROFILE` or `default`) |
+| `--url <URL>` | API base URL, must be https |
+| `--username <USERNAME>` | API username |
+| `--password-stdin` | Read the password from the first line of stdin. There is no flag that takes the password as an argument |
+| `--timeout <SECONDS>` | Request timeout in seconds (default 60) |
 | `--no-verify-tls` | Do not verify TLS certificates (not recommended) |
-| `--proxy URL` | HTTP or HTTPS proxy |
+| `--proxy <PROXY>` | HTTP(S) proxy URL, for example `http://proxy.example.test:3128` |
 | `--no-test` | Skip the connection test |
-| `--show` | Print the non-secret settings; the password is shown only as `(stored)` or `(not stored)` |
-| `--delete` | Remove the profile from the config file and its password from the secret store |
+| `--show` | Print the non-secret settings for the profile (password shown only as stored or not stored) |
+| `--delete` | Remove the profile and its stored password |
 
-There is deliberately no flag that takes the password as an argument. Passing any of `--url`, `--username` or `--password-stdin`, or running without a terminal, switches to non-interactive mode. In that mode the password comes from `--password-stdin`, else `QUALYS_PASSWORD`, else the stored one.
+Passing `--url`, `--username` or `--password-stdin`, or running without a terminal, switches to non-interactive mode:
 
-Example: `printf '%s\n' "$PW" | qualys configure --url https://qualysapi.qualys.com --username alice --password-stdin`
+```
+printf '%s\n' "$PW" | qualys configure --url https://qualysapi.qualys.com --username alice --password-stdin
+```
+
+Authentication is HTTP Basic. Every request sends `X-Requested-With: qualys-cli` and does not follow redirects.
 
 ### Environment variables
 
@@ -129,209 +111,350 @@ Precedence, lowest to highest: config file, environment variables, command line 
 | --- | --- |
 | `QUALYS_URL` | API base URL |
 | `QUALYS_USERNAME` | Username |
-| `QUALYS_PASSWORD` | Password (used when no password is stored; never written anywhere by configure) |
+| `QUALYS_PASSWORD` | Password, used when none is stored; never written anywhere |
 | `QUALYS_PROFILE` | Profile name |
 | `QUALYS_TIMEOUT` | Timeout in seconds |
 | `QUALYS_VERIFY_TLS` | `true`/`false` (also `yes`/`no`, `1`/`0`) |
 | `QUALYS_PROXY` | Proxy URL (empty clears a proxy from the file) |
+| `NO_COLOR` | Any non-empty value turns off colour and the picture banner |
 
 ### Where things are stored
 
-Non-secret settings go to `config.toml` in the platform config directory (file mode 0600 on Linux and macOS):
+Non-secret settings are in `config.toml` in the config directory (file mode 0600 on Linux and macOS):
 
-- Linux: `~/.config/qualys-cli/config.toml` (or `$XDG_CONFIG_HOME/qualys-cli/config.toml`)
-- macOS: `~/Library/Application Support/qualys-cli/config.toml`
-- Windows: `%APPDATA%\qualys-cli\config\config.toml`
+- Linux: `~/.config/qualys-cli/` (or `$XDG_CONFIG_HOME/qualys-cli/`)
+- macOS: `~/Library/Application Support/qualys-cli/`
+- Windows: `%APPDATA%\qualys-cli\config\`
 
-The password is stored only in the OS secret store, service `qualys-cli`, account = profile name:
+The same directory holds the optional runbook files: `sites.toml` and the `runbook/` rules folder (see [qualys runbook](#qualys-runbook-patch-remediation-workbook)), and an empty `first_run_done` file that records that the picture banner was shown once.
 
-- macOS: macOS Keychain
-- Linux: Secret Service (GNOME Keyring, KWallet and similar, over D-Bus)
-- Windows: Windows Credential Manager
+The password is stored only in the OS secret store, service `qualys-cli`, account = profile name: macOS Keychain, Linux Secret Service (GNOME Keyring, KWallet and similar), or Windows Credential Manager. If no secret store is available, nothing is written to disk and you supply the password with `QUALYS_PASSWORD`. The password is never written to the config file, never accepted on the command line, and never printed or logged, including in errors, `--verbose` output and JSON.
 
-If no secret store is available (for example headless Linux), the password is not written to any file. `configure` says so, still saves the non-secret settings, and you supply the password with `QUALYS_PASSWORD`. The password is never written to the config file, never accepted on the command line, and never printed or logged, including in error messages.
+## Commands at a glance
 
-## Look up QIDs: `qualys kb`
+| Command | What it does |
+| --- | --- |
+| `qualys configure` | Set up API settings and credentials, test the connection, then save |
+| `qualys kb` | Look up QIDs in the Qualys Knowledge Base (plain text) |
+| `qualys hosts` | List hosts with a detection for QIDs or CVEs, or a severity trend by status |
+| `qualys findings` | List open findings for a host or an asset tag |
+| `qualys runbook` | Build a patch remediation workbook (Excel) for a site or asset tags |
+| `qualys gui` | Full-screen lookup by QID, CVE, IP, hostname or tag, plus the Runbook screen |
+| `qualys uninstall` | Remove stored credentials, config and cache from this computer |
+| `qualys logout` | Remove only the stored credentials (keeps config and cache) |
+| `qualys docs api` / `qualys docs cli` | Write the offline API page or the CLI reference and open it |
+| `qualys swagger show` | Same as `qualys docs api` |
 
-```
-qualys kb --qid 6600963
-qualys kb --list --qid 6600963        # same thing; --list is optional
-qualys kb --qid 6600963,38170 --qid 105
-qualys kb --qid 6600963 --raw         # print the raw XML response
-```
+Help works in every form: `qualys help <cmd>`, `qualys <cmd> help`, `qualys <cmd> --help` and `-h`. Every command's long help ends with copy-paste examples. The full generated reference is `docs/cli/qualys.md`, and the JSON schemas are in `docs/cli/schema/`.
 
-Uses the profile (`--profile NAME`, else `QUALYS_PROFILE`, else `default`) and the password from `QUALYS_PASSWORD` or the OS secret store, as saved by `qualys configure`.
+## Global options, JSON output and exit codes
 
-Request, with the same client as the connection test (https only, HTTP Basic auth, `X-Requested-With: qualys-cli`, no redirects followed):
+These options work on every command:
 
-```
-POST {url}/api/2.0/fo/knowledge_base/vuln/
+| Option | Meaning |
+| --- | --- |
+| `--json` | One JSON document on stdout, or in `--output`. No banner or other text on stdout. Errors on stderr are JSON objects `{"error":"..."}` |
+| `-o, --output <FILE>` | Write that JSON to a file instead of stdout. Implies `--json` |
+| `--banner` | Print the picture banner even after the first run |
+| `--no-banner` | Do not print the picture banner |
+| `--plain` | No picture and no colour. On `gui`, exit and use `kb`, `hosts` or `findings` instead |
+| `-h, --help` / `-V, --version` | Help and version |
 
-action=list&details=All&ids=<comma separated QIDs>
-```
+The picture banner is printed on a terminal on the first run only. `--no-banner`, `--plain`, `--json` and `NO_COLOR` hide it, and those runs do not count as the first run. `--json` cannot be combined with `--raw`. `qualys gui --json` exits with an error object because the screen is interactive.
 
-- QIDs must be whole numbers; they are checked before any request is made. Duplicates are removed.
-- At most 100 QIDs per call (`details=All` responses are large). Split bigger lists into several calls.
-- Output is plain text per QID: QID, title, severity, type, category, published and last modified dates, patchable, PCI flag, CVEs (one per line with URL), diagnosis, consequence and solution (HTML tags stripped). Missing fields are shown blank.
-- A requested QID that is not in the response is reported as not found and the exit code is non-zero (found QIDs are still printed).
-- A Qualys `SIMPLE_RETURN` error response is shown as its code and text, exit code non-zero.
-- 401, 403, 429 and other statuses give the same clear messages as `configure`. A `SIMPLE_RETURN` body adds its code and text. The rest of a failed body is not printed unless `--verbose` is set. The password and Authorization header are never printed.
-- An empty HTTP 200 or 204 body is reported as an empty body, not as a parse error. A body that fails to download (timeout, size cap, dropped connection) is reported as a read error.
-- `--verbose` prints the request URL and form parameters, then the response status, content type and size, to stderr. It never prints the password. Parse errors then include the first 200 characters of the body.
-- `--raw` prints the XML body as received (password scrubbed just in case). No files are written.
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success, including an empty result |
+| 1 | Operational failure: authentication, HTTP, network or TLS error, a QID or CVE not found, a partial uninstall, or a runbook QA check that failed |
+| 2 | Usage: an unknown, missing or conflicting flag or a bad value |
 
-The request parameters were checked against Qualys API Collection v4.0. See `docs/api-collection-v4-check.md`. That collection has no sample XML, so the element names the parser expects (`*VULN_LIST_OUTPUT/RESPONSE/VULN_LIST/VULN` with `QID`, `TITLE`, `SEVERITY_LEVEL`, `CVE_LIST/CVE/ID` and so on, errors as `SIMPLE_RETURN/RESPONSE/CODE` and `TEXT`) are still unchecked against a real body. Tests use synthetic fixtures in `src/testdata/`. If a field shows blank unexpectedly, run with `--raw` to check the real element names. JSON keys may still change if a real body uses different child names.
-
-## Find hosts with a QID or CVE: `qualys hosts`
-
-```
-qualys hosts --qid 6600963
-qualys hosts --qid 6600963 --status Fixed
-qualys hosts --qid 6600963 --status New,Active,Re-Opened,Fixed
-qualys hosts --qid 6600963 --limit 200          # hosts per page
-qualys hosts --qid 6600963 --ips 192.0.2.1-192.0.2.50
-qualys hosts --qid 6600963 --ids 1001,1002
-qualys hosts --qid 6600963 --raw                # raw XML of every page, labelled
-qualys hosts --cve CVE-2024-12345               # CVE resolved to QIDs first
-qualys hosts --cve CVE-2024-12345,CVE-2023-4567 --status Fixed
-qualys hosts --qid 6600963 --verbose            # request URL and size on stderr
-qualys hosts --tag Web                          # detections on hosts with that tag
-qualys hosts --tag Web,Database --tag Linux     # any of these tags (the default)
-qualys hosts --tag Web,Database --tag-match all # every listed tag
-qualys hosts --qid 6600963 --tag Web            # that QID, only on tagged hosts
-qualys hosts --status --tag Web                 # status trend for tagged hosts
-qualys hosts --tag Web --json                   # one JSON document
-qualys hosts --tag Web --export csv             # also write the host table
-```
-
-One of `--qid`, `--cve`, `--tag` or `--status` (with no value) is required. `--qid` and `--cve` cannot be used together. `--tag` can stand alone or be combined with `--qid`, `--cve` or `--status`.
-
-`--cve`: each id must be `CVE-YYYY-NNNN` with 4 or more digits in the last part (any case, normalised to upper case); anything else is rejected before any network call. Each CVE is resolved with the same Knowledge Base CVE lookup as `qualys gui` (`POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>`), and a line such as `CVE-2024-12345 -> QIDs 123, 456` goes to stderr. The QIDs of all CVEs are deduplicated and then listed exactly as with `--qid` (same statuses, limit, pagination and output). If any CVE matches no QID the command exits 1 and Host List Detection is not called. The resolved QIDs must fit the same cap as `--qid` (100 per call); more is an error rather than silent batching.
-
-Same profile, password, client and headers as `qualys kb`. Request:
+## qualys kb: look up QIDs
 
 ```
-POST {url}/api/2.0/fo/asset/host/vm/detection/
-
-action=list&qids=<QIDs>&status=<statuses>&output_format=XML&truncation_limit=<limit>[&ips=...][&ids=...][&id_min=...][&use_tags=1&tag_set_by=name&tag_include_selector=any|all&tag_set_include=<tags>]
-```
-
-`--tag` is repeatable and comma-separated. Names are case sensitive. `--tag-match any` (the default) sends `tag_include_selector=any` (a host with any listed tag). `--tag-match all` sends `all` (a host with every listed tag). The request also sends `use_tags=1`, `tag_set_by=name` and `tag_set_include` with the names. A search that is only tags omits `qids`, so the list is every detection on those hosts (still filtered by `--status`, default New, Active, Re-Opened). Those four parameters are on the Host List Detection examples in Qualys API Collection v4.0.
-
-- QIDs: same validation and cap as `kb` (numbers above 0, duplicates removed, at most 100 per call).
-- `--status`: any of New, Active, Re-Opened, Fixed (case insensitive). Default New,Active,Re-Opened.
-- `--limit`: `truncation_limit`, 1 to 10000, default 1000.
-- Output per host: IP, name (DNS, else NetBIOS), OS, host ID, last scan, and for each queried QID the status, severity, type, first found, last found and times found. Then a count line. No hosts gives a clear message and exit 0.
-- Pagination: a truncated response carries a WARNING with a next-batch URL. The URL is only accepted if it is https on the same host as the configured API URL (otherwise the command stops with an error and sends nothing further). The next page is then requested as the same POST plus `id_min` (taken from the URL, else last host ID + 1). At most 100 pages and 10000 hosts per run; beyond that a TRUNCATED notice is printed.
-- API errors, 401, 403, 429 and 5xx behave like `kb`. No files are written.
-- An empty HTTP 200 or 204 body is "no detections" (exit 0), not a parse error. A later empty page ends paging. `--verbose` works as on `kb`.
-
-Note: host data is sensitive. Parameter names were checked against Qualys API Collection v4.0 (`docs/api-collection-v4-check.md`). That collection has no sample XML, so the element names parsed (`HOST_LIST_VM_DETECTION_OUTPUT/RESPONSE/HOST_LIST/HOST`, `DETECTION_LIST/DETECTION`, `WARNING/URL`) are still unchecked against a real body. Tests use SYNTHETIC fixtures with invented values (192.0.2.x, example.invalid).
-
-## Severity trend by status: `qualys hosts --status`
-
-`qualys hosts --status` with no value is its own mode. It reports, per severity, how many detections were New, Re-opened and Fixed over the last N days, what is still not patched, the fix rate, the average days to fix, and the growth of the open count. Qualys names the severities Minimal, Medium, Serious, Critical and Urgent.
-
-```
-qualys hosts --status                                   # summary, severity 4 and 5, last 90 days
-qualys hosts --status --sev 4,5 --days 90 --trend       # plus weekly tables and sparklines
-qualys hosts --status --sev 5 --days 30 --json          # machine output
-qualys hosts --status --verbose
+qualys kb --qid 900001
+qualys kb --qid 900001,900002 --qid 900003
+qualys kb --qid 900001 --raw
+qualys kb --qid 900001 --json
 ```
 
 | Flag | Meaning |
 | --- | --- |
-| `--status` | Start status trend mode when given no value. With a value it stays the `--qid` / `--cve` / `--tag` status filter |
-| `--tag` | Limit the trend to hosts with these asset tags (`--tag-match any` or `all`) |
-| `--sev` | Severities 1 to 5, comma separated (default 4,5) |
-| `--days` | Window length in days ending now, 1 to 3650 (default 90) |
-| `--trend` | Weekly tables and a sparkline per severity |
-| `--json` | The same figures as JSON. `--raw` is not available in this mode |
-| `--verbose`, `-v` | Request URL, form parameters and response size on stderr. A short body snippet is added to errors only with this flag |
+| `--qid <QID[,QID...]>` | QID or comma separated QIDs (repeatable, required, at most 100 per call) |
+| `--list` | List the given QIDs (optional; same as without it) |
+| `--profile <PROFILE>` | Profile name (default `QUALYS_PROFILE` or `default`) |
+| `--raw` | Print the raw XML response instead of the parsed view |
+| `-v, --verbose` | Request URL, form parameters, response status, content type and size on stderr (never credentials) |
 
-`--status` with no value cannot be combined with `--qid` or `--cve`. It can take `--tag`. `--status Fixed` needs `--qid`, `--cve` or `--tag`. `--sev`, `--days`, `--trend` and `--json` need status mode. Those mistakes exit 2.
+Request: `POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=All&ids=<QIDs>`. Output per QID: title, severity, type, category, dates, patchable, PCI flag, CVEs with URLs, diagnosis, consequence and solution. A QID that is not returned is reported as not found (exit 1).
 
-One Host List Detection query uses `severities`, `status=New,Active,Re-Opened,Fixed`, `show_reopened_info=1`, `show_results=0` and `output_format=XML`, with the same paging caps as `qualys hosts`. Per detection it reads `FIRST_FOUND_DATETIME`, `LAST_FOUND_DATETIME`, `LAST_FIXED_DATETIME`, `LAST_REOPENED_DATETIME`, `STATUS`, `QID` and `SEVERITY`. A detection without `SEVERITY` is filled from the Knowledge Base, once per QID. Weekly values are a reconstruction from those datetimes, not a stored history. The computation is covered by tests on `src/testdata/hosts_trend_synthetic.xml` (invented values only).
+## qualys hosts: hosts with a QID, CVE or tag
 
-## Open findings: `qualys findings`
+```
+qualys hosts --qid 900001
+qualys hosts --qid 900001 --status Fixed --limit 500
+qualys hosts --qid 900001 --ips 192.0.2.1-192.0.2.9
+qualys hosts --cve CVE-2099-0001
+qualys hosts --tag Web-Tier
+qualys hosts --tag Web-Tier,SITE-A --tag-match all
+qualys hosts --qid 900001 --tag Web-Tier --export csv
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--qid <QID[,QID...]>` | QIDs (repeatable, at most 100 per call). Not with `--cve` |
+| `--cve <CVE[,CVE...]>` | CVE ids, resolved to QIDs in the Knowledge Base first (printed to stderr) |
+| `--status [<STATUS[,STATUS...]>]` | With `--qid`, `--cve` or `--tag`: New, Active, Re-Opened, Fixed (default New,Active,Re-Opened). Alone with no value: status trend mode |
+| `--tag <NAME[,NAME...]>` | Asset tag names (repeatable, case sensitive). Alone, or with `--qid`, `--cve` or `--status` |
+| `--tag-match <any|all>` | A host with any listed tag (default) or every listed tag |
+| `--ips <IPS>` / `--ids <IDS>` | Restrict to IPs or ranges, or host IDs |
+| `--limit <LIMIT>` | Hosts per page (`truncation_limit`), 1 to 10000 (default 1000) |
+| `--export <csv|json>` | Also write the host table to a new file (never overwrites; `-1`, `-2` are added) |
+| `--sev`, `--days`, `--trend` | Status trend mode only (see below) |
+| `--profile`, `--raw`, `-v/--verbose` | As on `kb` |
+
+Request: `POST {url}/api/2.0/fo/asset/host/vm/detection/` with `action=list`, the QIDs, status and limit, and for tags `use_tags=1&tag_set_by=name&tag_include_selector=any|all&tag_set_include=<tags>`. Paging follows the WARNING next-batch URL only when it is https on the configured API host, using `id_min`, with caps of 100 pages and 10000 hosts per run.
+
+## qualys hosts --status: severity trend
+
+```
+qualys hosts --status
+qualys hosts --status --sev 4,5 --days 90 --trend
+qualys hosts --status --tag Web-Tier --json
+```
+
+Per severity: how many detections were New, Re-Opened and Fixed in the window, what is still open, the fix rate, average days to fix and the growth of the open count. `--sev` takes 1 to 5 (default 4,5), `--days` 1 to 3650 (default 90), and `--trend` adds weekly tables and a sparkline per severity. Weekly values are reconstructed from the detection datetimes, not a stored history.
+
+## qualys findings: open findings for a host or tag
 
 ```
 qualys findings --host 192.0.2.10
-qualys findings --ip 192.0.2.10
-qualys findings --host 192.0.2.10 --sev 3,4,5
-qualys findings --host 192.0.2.10 --patchable
-qualys findings --host host-a.example.invalid
-qualys findings --tag SDC
-qualys findings --host host-a.example.invalid --tag SDC
-qualys findings --tag Web,Database --tag-match all
-qualys findings --host 192.0.2.10 --json
-qualys findings --tag SDC -o findings.json
+qualys findings --host host01.example.test --sev 3,4,5
+qualys findings --tag SITE-A --patchable
+qualys findings --host host01.example.test --tag Web-Tier --json
 ```
 
-Lists open vulnerability findings for a host or asset tag. By default every open detection is shown (all severities). `--sev` narrows the list; `--patchable` keeps only KnowledgeBase records with a fix available. It does not deploy patches, and it does not call the Qualys Patch Management module. One of `--host` / `--ip` or `--tag` is required. They can be combined.
+| Flag | Meaning |
+| --- | --- |
+| `--host <HOST>` (alias `--ip`) | One IPv4 address, IPv6 address, or DNS or NetBIOS name |
+| `--tag <NAME[,NAME...]>` | Asset tag names (repeatable). Alone, or with `--host` |
+| `--tag-match <any|all>` | Any listed tag (default) or every listed tag |
+| `--sev <SEV[,SEV...]>` | Severities to list, 1 to 5 (default: all) |
+| `--patchable` | Only Knowledge Base records with a patch available (PATCHABLE 1) |
+| `--limit`, `--profile`, `-v/--verbose` | As on `hosts` |
 
-Open means the Host List Detection status is New, Active or Re-Opened. With `--patchable`, the KnowledgeBase request also sends `is_patchable=1` and a row is kept only when `PATCHABLE` is 1.
+Open means status New, Active or Re-Opened. Uses Host List Detection and the Knowledge Base only; it does not deploy patches. A hostname is matched locally (DNS, FQDN and NetBIOS, ignoring case), so combine `--host` with `--tag` to avoid paging the whole subscription.
+
+## qualys runbook: patch remediation workbook
+
+`qualys runbook` pulls open findings for a site or a set of asset tags, classifies every finding on every server (a host-action) with local rules, and writes an Excel workbook that a patching team can work from: who owns each fix, how it is deployed, in which phase and ring, the exact configured commands, and what needs a decision. Every count in the workbook is checked by built-in QA before the file is saved.
 
 ```
-POST {url}/api/2.0/fo/asset/host/vm/detection/
-
-action=list&status=New,Active,Re-Opened&output_format=XML&truncation_limit=<limit>[&severities=<list>][&ips=<ipv4>][&ipv6=<ipv6>][&use_tags=1&tag_set_by=name&tag_include_selector=any|all&tag_set_include=<tags>]
+qualys runbook --site SITE-A
+qualys runbook --site all
+qualys runbook --tag Web-Tier --tag SITE-B
+qualys runbook --tag Web-Tier,SITE-B --tag-match all
+qualys runbook --site SITE-A --sev 5 --include-reopened --scores
+qualys runbook --from-csv scan_report.csv --site SITE-A
+qualys runbook --site SITE-A --xlsx runbook-site-a.xlsx --force
+qualys runbook --site all --out-dir reports
+qualys runbook --init-rules
+qualys runbook --list-sites
+qualys runbook --site SITE-A --json
 ```
 
+### Choosing the hosts: sites are tags
+
+A site code is exactly the Qualys asset tag name. There is no mapping layer.
+
+- `--site SITE-A` selects hosts carrying the tag `SITE-A`, exactly like `--tag SITE-A`, and also labels the workbook and its file name with the site. `--site` is repeatable and comma separated; each site gets its own workbook. A site does not have to be listed in `sites.toml`.
+- `--site all` writes one workbook per site listed in `sites.toml`.
+- `--tag` is repeatable and comma separated and builds one workbook for all hosts with any of the tags (`--tag-match all` for hosts with every tag).
+- `--site` and `--tag` cannot be combined.
+
+The request sends `use_tags=1`, `tag_set_by=name`, `tag_include_selector=any` (or `all`) and `tag_set_include=<names>`. Tag names are case sensitive.
+
+### What is in scope
+
+- Severity 3 to 5 only (Serious, Critical, Urgent). `--sev` narrows it (`5`, `4,5`, `4-5`); anything below 3 is rejected. Nothing lower is fetched or written.
+- Statuses New and Active. Re-Opened findings are counted and listed in their own section of the Master Run Sheet but excluded from the totals; `--include-reopened` counts them.
+- Confirmed vulnerabilities by default (`--type potential` or `both`).
+- Two exclusions are always on: `filter_superseded_qids=1` removes QIDs superseded by another QID, and `arf_kernel_filter=1` removes kernel vulnerabilities found on non-running Linux kernels. Both parameters are documented on the Qualys [Host List Detection](https://docs.qualys.com/en/vm/qweb-all-api/mergedProjects/qapi-assets/host_lists/host_detection.htm) API page.
+- Duplicate rows (same host and QID) are dropped and counted.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--site <TAG|all>` | Site code, which is the Qualys asset tag name (repeatable, comma separated), or `all` for every site in `sites.toml`. One workbook per site |
+| `--tag <NAME[,NAME...]>` | Asset tag names (repeatable, comma separated). One workbook |
+| `--tag-match <any|all>` | How several `--tag` names match a host: any (default) or all |
+| `--from-csv <FILE>` | Build from a Qualys scan report CSV export instead of the API. With `--tag` or `--site`, rows are kept by the Associated Tags column |
+| `--sev <SEV[,SEV...]|3-5>` | Severities to include, 3 to 5 only: list or range (default 3-5) |
+| `--include-reopened` | Count Re-Opened findings (default: listed but excluded) |
+| `--type <confirmed|potential|both>` | Detection type (default confirmed) |
+| `--scores` | Add ARS, ACS and TruRisk columns (one extra Host List call per 500 hosts) |
+| `--rules-dir <DIR>` | Folder with the rule files (default: `runbook/` beside `config.toml`) |
+| `--doc-ref <TEXT>` | Document reference for the footer and file name (default from `programme.toml`) |
+| `--xlsx <FILE>` | Workbook file to write (one selection only) |
+| `--out-dir <DIR>` | Folder for the workbooks (default: current folder) |
+| `--force` | Replace an existing workbook, or with `--init-rules` existing rule files. Without it, `-1`, `-2` are added to the name |
+| `--allow-qa-fail` | Save the workbook even when a QA check fails (exit code is still 1) |
+| `--limit <LIMIT>` | Hosts per detection page, 1 to 10000 (default 1000) |
+| `--profile <PROFILE>` | Profile name |
+| `--list-sites` | Print the site tags from `sites.toml` and exit |
+| `--init-rules` | Write the example rule files and `sites.toml` for editing, then exit |
+| `-v, --verbose` | Each request and the rate-limit headers on stderr (never credentials) |
+
+The default file name is `<doc ref>-<YYYYMMDD>.xlsx`, for example `RUNBOOK-SITE-A-001-20261201.xlsx`. With `--json` the command prints one summary document per run (headline counts, category, owner and method, phase and severity tables, QA results and the workbook path); its schema is `docs/cli/schema/runbook.json`.
+
+### sites.toml (optional)
+
+`sites.toml` sits beside `config.toml`. It is only a list of site tag names, used to expand `--site all` and to fill the site picker in `qualys gui`. `owner` and `team` are optional and shown on the Summary tab.
+
+```toml
+[[site]]
+tag = "SITE-A"
+owner = "Example Infrastructure Lead"
+team = "Infrastructure Team"
+
+[[site]]
+tag = "SITE-B"
 ```
-POST {url}/api/2.0/fo/knowledge_base/vuln/
 
-action=list&details=All&ids=<QIDs>[&is_patchable=1]
-```
+A tag must not be empty, contain a comma or a control character, or be the word `all`. Unknown keys are rejected so typos are caught.
 
-QIDs from the detections are looked up in batches of at most 100. The text layout is per host, then QID, title, severity, status, CVEs, description (the KnowledgeBase diagnosis) and solution. Severity is the KnowledgeBase severity, or the detection severity when that field is blank. `--json` and `-o` write one document through the shared JSON writer, with the password scrubbed.
+### Rule files
 
-`--host` and `--ip` are the same flag: one IPv4 address (sent as `ips`), one IPv6 address, or one DNS or NetBIOS name. An IPv6 address is sent as `ipv6` only when `--tag` is absent, because that API rejects other target filters together with `ipv6`; with a tag, the address is matched on the hosts the tag returns. A hostname is not a detection parameter. It is matched, ignoring case, against DNS, `DNS_DATA/HOSTNAME`, `DNS_DATA/FQDN` and NetBIOS. A name with no dot also matches the first label of a longer DNS name (`host-a` matches `host-a.example.invalid`). Combine `--host` with `--tag` so a hostname search does not page the whole subscription. The same page and host caps as `qualys hosts` apply.
+All decisions live in local files in the rules folder (default `runbook/` beside `config.toml`). `qualys runbook --init-rules` writes the generic examples from `examples/runbook/` there for editing (mode 0600 on Linux and macOS). A missing file falls back to the built-in example and the workbook says so.
 
-Neither API exposes whether a fix needs a reboot. This command does not guess that from the solution text, and it has no reboot filter.
+| File | What it controls |
+| --- | --- |
+| `rules.csv` | Classification rules, first match by priority: title regex, Results regex or QID list, then product family, owner, deployment method, summary category, optional phase override, reboot, and review flag and reason |
+| `eol.toml` | End-of-life decisions by product regex: owner, decision, target and compensating control |
+| `commands.toml` | The only commands allowed in run sheets, per OS group (matched on the host OS), with stage and status. Anything without a configured command shows `NO VERIFIED COMMAND - owner to confirm` |
+| `registry.toml` | Configuration change blocks for specific QIDs: current and target state, check, back up, audit, apply, verify, rollback and caution |
+| `programme.toml` | Document reference, footer, severity labels, palette, fonts, phase definitions, governance roles, lifecycle notes and product family notes |
+| `hosts.toml` | Confirmed OT hosts (never inferred) and per-host ring and role. Hosts with no ring get a proposed ring from hostname tokens |
 
-## Full-screen lookup: `qualys gui`
+### The workbook
+
+Tabs, in order (a tab is left out when it has nothing to show):
+
+1. Summary: estate figures, ownership and method, category, server view, OT, Re-Opened and review notes, governance roles, notes and the QA results.
+2. Patching Workflow: one row per phase (P0 to P8 and FT) with owner and tool, action, validation gate and host-action counts.
+3. RunSheet-<OS group>: approach, rings, configured execution steps and the advisory inventory, one tab per OS group.
+4. Application Runbook.
+5. EOL Runbook.
+6. Zero-Day Mitigations.
+7. Registry Change Guide (OT hosts are removed from every affected list).
+8. Master Run Sheet: one row per QID with autofilter, plus the flagged and Re-Opened sections.
+9. Vuln-to-Host Pivot: each QID with its servers grouped underneath (collapsed outline).
+10. Infrastructure Team and 11. Application Team.
+
+Every tab has a title and subtitle, headers on row 4 with frozen panes, landscape fit-to-width printing, a footer and a tab colour. Percentages and totals are formulas. Narrative cells that need a human decision say `PROPOSED - owner to confirm`. Any text value starting with `=`, `+`, `-`, `@`, tab or CR is written as text with a leading apostrophe, so no cell taken from scan data can run as a formula. With no open findings the workbook has only the Summary tab, which says so.
+
+### QA checks
+
+Fourteen checks run on the workbook model before it is saved: totals match across Summary, phases, OS run sheets, team tabs and pivot; severity fills match their labels; no OT host in a registry affected list; every command comes from the rule files and carries a status; no placeholder text other than the two approved markers; no en or em dashes; unconfirmed role names are italic; and every sheet has its freeze panes, tab colour, footer, landscape and fit-to-width settings. If a check fails, the workbook is not saved and the command exits 1, unless `--allow-qa-fail` is given.
+
+### API calls and limits
+
+1. Host List Detection, as above, with `show_tags=1`, `show_results=1`, `show_qds=1`, `show_qds_factors=1`, `show_reopened_info=1` and `show_asset_id=1`, paged with `id_min` under the same rules and caps as `qualys hosts`.
+2. Knowledge Base, `details=All`, in batches of 100 QIDs.
+3. With `--scores` only: Host List (`/api/2.0/fo/asset/host/`) with `show_trurisk=1`, 500 host IDs per call.
+
+Requests are sequential. On HTTP 409 or 429 the client reads `X-RateLimit-ToWait-Sec`, waits (30 s when absent, at most 120 s) and retries once.
+
+### Offline: --from-csv
+
+`--from-csv` reads a Qualys scan report CSV export (UTF-8, with or without BOM, or Windows-1252). Metadata lines above the header are skipped, and missing required columns (IP, DNS, OS, QID, Title, Severity, Vuln Status, First Detected) are reported by name. Superseded QIDs and non-running kernel findings are excluded only if the export was generated with those filters; the workbook notes this.
+
+## qualys gui: terminal UI
 
 ```
 qualys gui
 qualys gui --profile eu
-NO_COLOR=1 qualys gui          # same layout, no colours
+NO_COLOR=1 qualys gui
 ```
 
-Type a QID, a CVE id (CVE-YYYY-NNNN), an IP, a hostname, an asset tag, or a findings search and press Enter. A tag search is `tag:Web`, `tag:Web,Database` (any of those tags) or `tag:all:Web,Database` (every tag). A findings search is an IPv4/IPv6 address or hostname, or `findings:192.0.2.10`, `findings:host-a.example.invalid`, `findings:tag:SDC` or `findings:host-a.example.invalid tag:SDC`. The GUI lists open findings severity 3 to 5 as host, QID and title; Enter shows severity, CVEs, description and solution. There is no reboot checkbox. A QID shows its title, severity, CVEs and an AFFECTED HOSTS table (IP, hostname, OS, last detected in UTC). A CVE lists the QIDs that reference it; pick one with Enter (a single match opens straight away). A tag search lists the hosts and their detections, and E then C or J exports that table. The findings list exports the same way, as `findings-<host-or-tag>.csv` or `.json`.
+A full-screen, DOS-style terminal UI (not a desktop app). Needs an interactive terminal of at least 80x24.
 
-Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail; ESC back (or cancel a lookup); `/` or S new search; E export; C copies the selected IP on the host table and every IP on the host detail screen (OSC 52, through the terminal); Q quits from any screen (Ctrl+C too).
+### Search
 
-- Same profile, password, client and headers as `kb` and `hosts`. The password is read from the OS credential store and never shown.
-- Requests: QID uses the `kb` request (`details=All&ids=<QID>`) then the `hosts` detection request with the default statuses and limit, including the same pagination rules and caps. CVE uses `POST {url}/api/2.0/fo/knowledge_base/vuln/` with `action=list&details=Basic&cve=<CVE>` (added in Qualys Cloud Platform 10.25).
-- Requests run on a background thread, so keys keep working while a lookup is in progress. A reply to an old search is ignored.
-- E asks for a format: C writes `qid-<QID>-hosts.csv`, J writes `qid-<QID>-hosts.json`. Columns are IP, HOSTNAME, OS, LAST_DETECTED, STATUS and HOST_ID (JSON uses those names as keys, plus QID). An existing file is never overwritten: `-1`, `-2` and so on are added. CSV fields are quoted, and values starting with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe (OWASP CSV injection guidance). The file holds host data, so treat it as sensitive.
-- Needs an interactive terminal of at least 80x24; otherwise it exits with an error (not a TTY) or shows a resize message. The terminal is restored on exit, on error and on panic. On a terminal at least 70 columns and 42 rows the search screen draws the picture banner, on the first run or with `--banner`. `--no-banner` hides it. `--plain` exits and names `qualys kb` and `qualys hosts`. `NO_COLOR` hides the picture as well as the colours. `--json` never shows it.
-- Severity labels on screen and in JSON: 1 Minimal, 2 Medium, 3 Serious, 4 Critical, 5 Urgent. These are the Qualys names.
+Type and press Enter:
 
-## Uninstall: `qualys uninstall` and `qualys logout`
+- a QID: title, severity, CVEs and an AFFECTED HOSTS table;
+- a CVE id (`CVE-YYYY-NNNN`): the QIDs that reference it, pick one with Enter;
+- `tag:Web-Tier`, `tag:Web-Tier,SITE-A` (any) or `tag:all:Web-Tier,SITE-A` (every tag): the tagged hosts and their detections;
+- an IP or hostname, or `findings:192.0.2.10`, `findings:host01.example.test`, `findings:tag:SITE-A`: open findings severity 3 to 5.
 
-What the CLI stores on a computer:
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER opens detail; ESC goes back or cancels a lookup; `/` or S starts a new search; E then C or J exports CSV or JSON (never overwrites; formula-injection guard applied); C copies IPs through the terminal (OSC 52); F2 opens the Runbook screen; Q or Ctrl+C quits.
 
-| Item | Where |
-|---|---|
-| Password per profile | OS keystore, service `qualys-cli`, account = profile name (Windows Credential Manager, macOS Keychain, Linux Secret Service) |
-| Settings (no secrets) | `config.toml` in the config directory: Linux `~/.config/qualys-cli/`, macOS `~/Library/Application Support/qualys-cli/`, Windows `%APPDATA%\qualys-cli\config\` |
-| Cache | None on disk today (the KB lookup cache lives in memory for one run). Uninstall still removes the cache and data directories if they exist: Linux `~/.cache/qualys-cli` and `~/.local/share/qualys-cli`, macOS `~/Library/Caches/qualys-cli`, Windows `%LOCALAPPDATA%\qualys-cli` |
-| CSV exports from `qualys gui` | Wherever you saved them; not removed |
+### Runbook screen
+
+Press F2 on the search screen. The form has:
+
+| Field | Values |
+| --- | --- |
+| Build for | One site, All sites or Tags (LEFT/RIGHT) |
+| Site | The site tags from `sites.toml` (LEFT/RIGHT) |
+| Tags | Tag names, comma separated (typed) |
+| CSV file | Optional scan report CSV for offline mode (typed) |
+| Severity | 3-5, 4-5 or 5 |
+| Re-Opened | Include Re-Opened findings (SPACE) |
+| Scores | Add ARS, ACS and TruRisk (SPACE) |
+| Output | Folder for the workbooks (typed, default the current folder) |
+
+The rules folder is shown read-only, with a note when built-in examples are in use. UP/DOWN moves between fields, ENTER builds. The form is validated exactly like the command line. The build runs in the background with progress lines, then shows each workbook path and any QA failure. ESC returns to search and F2 brings the same form back.
+
+## qualys docs and qualys swagger
 
 ```
-qualys uninstall --dry-run   # list only, change nothing
-qualys uninstall             # list, ask y/N, remove
-qualys uninstall --yes       # no prompt (required when not in a terminal)
-qualys logout                # remove stored credentials only, no prompt
+qualys docs api
+qualys docs cli
+qualys docs api --path-only
+qualys swagger show
+```
+
+`qualys docs api` (or `qualys swagger show`) writes the offline Swagger page for the Qualys calls this tool makes (source `docs/api/qualys-api.yaml`) and opens it. `qualys docs cli` does the same for the command reference. `--path-only` prints the HTML path and does not open a browser.
+
+## qualys uninstall and qualys logout
+
+```
+qualys uninstall --dry-run
+qualys uninstall
+qualys uninstall --yes
+qualys logout
 qualys logout --dry-run
 ```
 
-Keystores cannot be listed, so the CLI checks the account of every profile in `config.toml`, the `default` profile and `QUALYS_PROFILE`. Secret values are never shown. Uninstall continues past an item it cannot remove and exits 1 with a summary; a second run prints "Nothing to remove". Without a terminal and without `--yes` it refuses (exit 2) before touching anything.
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | List what would be removed and change nothing |
+| `-y, --yes` | Uninstall: do not ask (required when not in a terminal). Logout: accepted for scripts; logout never prompts |
 
-Logout does not prompt because it removes only credentials that `qualys configure` can store again.
+Uninstall removes the stored password of every known profile, the config directory (including `sites.toml` and the `runbook/` rules folder) and any cache or data directories. Logout removes only the stored passwords. Exported files and workbooks are not touched. The program itself is never deleted; uninstall prints the command to remove it.
 
-The program itself is never deleted. Uninstall prints the command for your platform, for example `rm '/usr/local/bin/qualys'`, or on Windows `Remove-Item -LiteralPath 'C:\Tools\qualys.exe'` run from PowerShell after the command has exited (a running .exe is locked). Also remove any PATH entry you added.
+## Build from source
 
-On Linux without a Secret Service daemon (headless servers) the keystore cannot be checked; uninstall lists it as "could not check", removes the files and exits 1. A password given only through `QUALYS_PASSWORD` is not stored, so unset it in your shell.
+Requires a stable Rust toolchain. On Linux, Secret Service support needs `libdbus-1-dev` and `pkg-config`.
+
+```
+cargo build --release --locked
+./target/release/qualys --version
+```
+
+The checks CI runs on Ubuntu, macOS and Windows:
+
+```
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo run --locked --bin gen-docs -- --check
+```
+
+When you add a command, give it an `after_long_help` examples block (each example is parsed by a test) and add it to `SUBCOMMANDS` in `tests/help.rs`. Regenerate `docs/cli/` with `cargo run --bin gen-docs`. Tests use synthetic fixtures in `src/testdata/` and `examples/runbook/` only.
+
+## Licence, contributing and security
+
+MIT. See `LICENSE`. The bundled Swagger UI under `docs/api/vendor/` keeps its own Apache-2.0 licence. The crate is not published to crates.io. See `CONTRIBUTING.md` and `SECURITY.md`.

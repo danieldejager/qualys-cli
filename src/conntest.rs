@@ -12,6 +12,32 @@ thread_local! {
     static VERBOSE: Cell<bool> = const { Cell::new(false) };
     /// Content-Type of the most recent response read by [`post_form_to`].
     static LAST_CONTENT_TYPE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Rate-limit headers of the most recent response read by [`post_form_to`].
+    static LAST_RATE: RefCell<RateHeaders> = const { RefCell::new(RateHeaders::EMPTY) };
+}
+
+/// Qualys rate and concurrency headers of one response.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RateHeaders {
+    /// X-RateLimit-ToWait-Sec.
+    pub to_wait_sec: Option<u64>,
+    /// X-RateLimit-Remaining.
+    pub remaining: Option<String>,
+    /// X-Concurrency-Limit-Running.
+    pub concurrency_running: Option<String>,
+}
+
+impl RateHeaders {
+    const EMPTY: RateHeaders = RateHeaders {
+        to_wait_sec: None,
+        remaining: None,
+        concurrency_running: None,
+    };
+}
+
+/// Rate-limit headers of the most recent response read on this thread.
+pub fn last_rate_headers() -> RateHeaders {
+    LAST_RATE.with(|c| c.borrow().clone())
 }
 
 /// Turn on request logging to stderr (URL and form parameters only; the
@@ -166,6 +192,7 @@ pub fn post_form_to(
         cfg = cfg.proxy(Some(proxy));
     }
     let agent: ureq::Agent = cfg.build().into();
+    LAST_RATE.with(|c| *c.borrow_mut() = RateHeaders::default());
     let url = format!("{}{}", base_url.trim_end_matches('/'), path);
     if verbose() {
         let params: Vec<String> = form.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -188,6 +215,18 @@ pub fn post_form_to(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     LAST_CONTENT_TYPE.with(|c| *c.borrow_mut() = ctype.clone());
+    let header = |name: &str| {
+        resp.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.trim().to_string())
+    };
+    let rate = RateHeaders {
+        to_wait_sec: header("x-ratelimit-towait-sec").and_then(|v| v.parse().ok()),
+        remaining: header("x-ratelimit-remaining"),
+        concurrency_running: header("x-concurrency-limit-running"),
+    };
+    LAST_RATE.with(|c| *c.borrow_mut() = rate);
     // Read bytes, not a string: a read error (timeout, size cap, dropped
     // connection) must be reported, never turned into an empty body that
     // later looks like a parse failure.
@@ -274,11 +313,35 @@ pub mod mock {
 
     /// Like [`serve_seq`] with a Content-Type per reply.
     pub fn serve_typed(replies: Vec<(u16, String, String)>) -> (String, mpsc::Receiver<String>) {
+        serve_full(
+            replies
+                .into_iter()
+                .map(|(s, t, b)| (s, t, Vec::new(), b))
+                .collect(),
+        )
+    }
+
+    /// Status, extra headers and body for one mocked reply.
+    pub type HeaderReply = (u16, Vec<(String, String)>, String);
+
+    /// Like [`serve_seq`] with extra response headers per reply.
+    pub fn serve_headers(replies: Vec<HeaderReply>) -> (String, mpsc::Receiver<String>) {
+        serve_full(
+            replies
+                .into_iter()
+                .map(|(s, h, b)| (s, "text/xml".to_string(), h, b))
+                .collect(),
+        )
+    }
+
+    type Full = (u16, String, Vec<(String, String)>, String);
+
+    fn serve_full(replies: Vec<Full>) -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            for (status, ctype, reply_body) in replies {
+            for (status, ctype, extra, reply_body) in replies {
                 let Ok((stream, _)) = listener.accept() else {
                     return;
                 };
@@ -302,8 +365,9 @@ pub mod mock {
                 reader.read_exact(&mut body).unwrap();
                 head.push_str(&String::from_utf8_lossy(&body));
                 let mut stream = stream;
+                let extra: String = extra.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
                 let reply = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: {ctype}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{reply_body}",
                     reply_body.len()
                 );
                 let _ = stream.write_all(reply.as_bytes());

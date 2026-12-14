@@ -1,0 +1,38 @@
+# qualys runbook: configuration change blocks (SYNTHETIC EXAMPLE).
+# A block is emitted only when one of its QIDs is in scope.
+
+[[block]]
+qids = [900012]
+title = "Example protocol disablement"
+current = "Protocol enabled"
+target = "Protocol disabled"
+path = "HKLM\\SYSTEM\\Example\\Parameters"
+value = "ExampleEnabled"
+type = "REG_DWORD"
+check = "reg query \"HKLM\\SYSTEM\\Example\\Parameters\" /v ExampleEnabled"
+backup = "reg export \"HKLM\\SYSTEM\\Example\\Parameters\" example-parameters.reg"
+audit = ""
+apply = "reg add \"HKLM\\SYSTEM\\Example\\Parameters\" /v ExampleEnabled /t REG_DWORD /d 0 /f"
+verify = "Re-run check; Qualys re-scan"
+rollback = "reg import example-parameters.reg"
+caution = "Audit before enforce."
+results_extract = ""
+status = "STANDARD-OS"
+
+[[block]]
+qids = [900006]
+title = "Example service permission hardening"
+current = "Users can modify the service binary"
+target = "Only administrators can modify the service binary"
+path = ""
+value = ""
+type = ""
+check = "icacls \"<path>\""
+backup = "icacls \"<path>\" /save example-acl.txt"
+audit = ""
+apply = "icacls \"<path>\" /remove:g Users"
+verify = "Re-run check; Qualys re-scan"
+rollback = "icacls \"<path>\" /restore example-acl.txt"
+caution = "Confirm the service still starts after the change."
+results_extract = "(?P<path>[A-Z]:\\\\[^\\r\\n\"]+)"
+status = "SITE-VERIFY"

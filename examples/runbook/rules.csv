@@ -1,0 +1,8 @@
+priority,title_regex,results_regex,qid_list,product_family,ownership,deployment_method,summary_category,phase_override,reboot,flag_for_review,review_reason,notes
+1,,,900009,Emergency OOB fix,Infrastructure Team,Standard OS patching,Windows OS Patching,P0,yes,yes,Actively exploited; own phase,example override
+2,Example Runtime,Example Runtime 6\.,,Example Runtime 6 advisory,Application Team,Remove EOL runtime,Example Runtime,P6,confirm,no,,evidence shows the EOL major version
+3,Example Runtime,,,Example Runtime 8,Application Team,Standard OS patching,Example Runtime,,confirm,no,,
+4,ExampleBrowser,,,ExampleBrowser,Infrastructure Team,Script / config required,"Browsers, Agents and Third-Party Apps",,no,no,,
+5,Weak Service Permissions,,,Service Hardening,Infrastructure Team,Script / config required,Registry / Hardening Configuration,,no,no,,see registry.toml
+6,Example Linux Security Update,,,Example Linux Package,Infrastructure Team,Standard OS patching,Linux OS Patching,,confirm,no,,kernel in title sets reboot yes
+7,Example Protocol Enabled,,,Protocol Hardening,Infrastructure Team,Script / config required,Registry / Hardening Configuration,,no,no,,see registry.toml

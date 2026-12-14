@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SYNTHETIC test fixture for qualys runbook: invented hosts, tags and QIDs only (RFC 5737 IPs, example.test names). -->
+<HOST_LIST_VM_DETECTION_OUTPUT>
+  <RESPONSE>
+    <DATETIME>2026-12-01T00:00:00Z</DATETIME>
+    <HOST_LIST>
+      <HOST>
+        <ID>1001</ID>
+        <ASSET_ID>6001</ASSET_ID>
+        <IP>192.0.2.11</IP>
+        <TRACKING_METHOD>IP</TRACKING_METHOD>
+        <OS><![CDATA[Windows Server 2019 Standard]]></OS>
+        <DNS><![CDATA[host01.example.test]]></DNS>
+        <NETBIOS>HOST01</NETBIOS>
+        <TAGS><TAG><TAG_ID>70</TAG_ID><NAME>SITE-A</NAME></TAG><TAG><TAG_ID>71</TAG_ID><NAME>Web-Tier</NAME></TAG></TAGS>
+        <DETECTION_LIST>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100100</UNIQUE_VULN_ID>
+            <QID>900001</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Example Runtime 8.0.3 detected]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">80</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100101</UNIQUE_VULN_ID>
+            <QID>900002</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>5</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Example Runtime 6.0.1 found at C:\Program Files\ExampleRuntime\6.0.1\runtime.dll
+Version: 6.0.1]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">90</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100102</UNIQUE_VULN_ID>
+            <QID>900003</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>5</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Example Runtime 6.0.1 detected]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">90</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100103</UNIQUE_VULN_ID>
+            <QID>900005</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[ExampleBrowser 120.0 detected]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">80</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100104</UNIQUE_VULN_ID>
+            <QID>900005</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[ExampleBrowser 120.0 detected]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">80</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100105</UNIQUE_VULN_ID>
+            <QID>900009</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>5</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Vulnerable build detected]]></RESULTS>
+            <STATUS>New</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">90</QDS>
+            <QDS_FACTORS><QDS_FACTOR name="RTI"><![CDATA[Remote_Code_Execution,Active_Attacks]]></QDS_FACTOR></QDS_FACTORS>
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100106</UNIQUE_VULN_ID>
+            <QID>900015</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>2</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Banner: ExampleServer]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">60</QDS>
+            
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+      <HOST>
+        <ID>1002</ID>
+        <ASSET_ID>6002</ASSET_ID>
+        <IP>192.0.2.12</IP>
+        <TRACKING_METHOD>IP</TRACKING_METHOD>
+        <OS><![CDATA[Windows Server 2016 Standard]]></OS>
+        <DNS><![CDATA[host02-uat.example.test]]></DNS>
+        <NETBIOS>HOST02-UAT</NETBIOS>
+        <TAGS><TAG><TAG_ID>70</TAG_ID><NAME>SITE-A</NAME></TAG><TAG><TAG_ID>71</TAG_ID><NAME>Web-Tier</NAME></TAG></TAGS>
+        <DETECTION_LIST>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100200</UNIQUE_VULN_ID>
+            <QID>900001</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Example Runtime 8.0.3 detected]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">80</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100201</UNIQUE_VULN_ID>
+            <QID>900005</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[ExampleBrowser 119.0 detected]]></RESULTS>
+            <STATUS>New</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">80</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100202</UNIQUE_VULN_ID>
+            <QID>900010</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>5</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[ExampleTool 2.1 detected]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">90</QDS>
+            <QDS_FACTORS><QDS_FACTOR name="RTI"><![CDATA[Remote_Code_Execution,No_Patch]]></QDS_FACTOR></QDS_FACTORS>
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+      <HOST>
+        <ID>1003</ID>
+        <ASSET_ID>6003</ASSET_ID>
+        <IP>192.0.2.13</IP>
+        <TRACKING_METHOD>IP</TRACKING_METHOD>
+        <OS><![CDATA[Windows Server 2019 Standard]]></OS>
+        <DNS><![CDATA[host03.example.test]]></DNS>
+        <NETBIOS>HOST03</NETBIOS>
+        <TAGS><TAG><TAG_ID>70</TAG_ID><NAME>SITE-A</NAME></TAG></TAGS>
+        <DETECTION_LIST>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100300</UNIQUE_VULN_ID>
+            <QID>900002</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>5</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Example Runtime 6.0.1 found at C:\Program Files\ExampleRuntime\6.0.1\runtime.dll
+Version: 6.0.1]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">90</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100301</UNIQUE_VULN_ID>
+            <QID>900004</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Example Database 2014 SP3 detected]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">80</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100302</UNIQUE_VULN_ID>
+            <QID>900006</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>3</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[Service path: C:\Program Files\ExampleTool\service.exe
+Users group has write access]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">70</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100303</UNIQUE_VULN_ID>
+            <QID>900012</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>3</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[ExampleEnabled = 1]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">70</QDS>
+            
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+      <HOST>
+        <ID>1004</ID>
+        <ASSET_ID>6004</ASSET_ID>
+        <IP>192.0.2.14</IP>
+        <TRACKING_METHOD>IP</TRACKING_METHOD>
+        <OS><![CDATA[Example Linux 9.4]]></OS>
+        <DNS><![CDATA[host04-dev.example.test]]></DNS>
+        
+        <TAGS><TAG><TAG_ID>70</TAG_ID><NAME>SITE-A</NAME></TAG><TAG><TAG_ID>71</TAG_ID><NAME>Web-Tier</NAME></TAG></TAGS>
+        <DETECTION_LIST>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100400</UNIQUE_VULN_ID>
+            <QID>900007</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>4</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[kernel 5.14.0-100 installed, 5.14.0-120 available]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">80</QDS>
+            
+          </DETECTION>
+          <DETECTION>
+            <UNIQUE_VULN_ID>100401</UNIQUE_VULN_ID>
+            <QID>900014</QID>
+            <TYPE>Confirmed</TYPE>
+            <SEVERITY>3</SEVERITY>
+            <PORT></PORT>
+            <PROTOCOL></PROTOCOL>
+            <SSL>0</SSL>
+            <RESULTS><![CDATA[openssl 3.0.7-1 installed]]></RESULTS>
+            <STATUS>Active</STATUS>
+            <FIRST_FOUND_DATETIME>2026-10-01T00:00:00Z</FIRST_FOUND_DATETIME>
+            <LAST_FOUND_DATETIME>2026-12-01T00:00:00Z</LAST_FOUND_DATETIME>
+            <TIMES_FOUND>3</TIMES_FOUND>
+            <QDS severity="HIGH">70</QDS>
+            
+          </DETECTION>
+        </DETECTION_LIST>
+      </HOST>
+    </HOST_LIST>
+    <WARNING>
+      <CODE>1980</CODE>
+      <TEXT>4 record limit exceeded. Use URL to get next batch of results.</TEXT>
+      <URL><![CDATA[https://qualysapi.example.test/api/2.0/fo/asset/host/vm/detection/?action=list&truncation_limit=4&id_min=1005]]></URL>
+    </WARNING>
+  </RESPONSE>
+</HOST_LIST_VM_DETECTION_OUTPUT>

@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SYNTHETIC test fixture for qualys runbook: invented QIDs, titles and CVE ids only. -->
+<KNOWLEDGE_BASE_VULN_LIST_OUTPUT>
+  <RESPONSE>
+    <DATETIME>2026-12-01T00:00:00Z</DATETIME>
+    <VULN_LIST>
+      <VULN>
+        <QID>900001</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>4</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Runtime 8 Security Update (EXSA-2026-001)]]></TITLE>
+        <CATEGORY>Local</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1001]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1001]]></URL></CVE><CVE><ID><![CDATA[CVE-2099-1002]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1002]]></URL></CVE></CVE_LIST><VENDOR_REFERENCE_LIST><VENDOR_REFERENCE><ID><![CDATA[EXSA-2026-001]]></ID><URL><![CDATA[https://vendor.example.test/EXSA-2026-001]]></URL></VENDOR_REFERENCE></VENDOR_REFERENCE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900001.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Upgrade Example Runtime 8 to the latest patch release.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900002</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>5</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Runtime Security Update for Example Runtime 6 (EXSA-2026-002)]]></TITLE>
+        <CATEGORY>Local</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1003]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1003]]></URL></CVE></CVE_LIST><VENDOR_REFERENCE_LIST><VENDOR_REFERENCE><ID><![CDATA[EXSA-2026-002]]></ID><URL><![CDATA[https://vendor.example.test/EXSA-2026-002]]></URL></VENDOR_REFERENCE></VENDOR_REFERENCE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900002.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Remove Example Runtime 6 or move the application to Example Runtime 8.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900003</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>5</SEVERITY_LEVEL>
+        <TITLE><![CDATA[EOL/Obsolete Software: Example Runtime 6 Detected]]></TITLE>
+        <CATEGORY>Security Policy</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900003.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Remove or upgrade the end-of-life runtime.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900004</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>4</SEVERITY_LEVEL>
+        <TITLE><![CDATA[EOL/Obsolete Software: Example Database 2014 Detected]]></TITLE>
+        <CATEGORY>Security Policy</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900004.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Upgrade to a supported database version.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900005</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>4</SEVERITY_LEVEL>
+        <TITLE><![CDATA[ExampleBrowser Security Update (EXB-2026-05)]]></TITLE>
+        <CATEGORY>Local</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1005]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1005]]></URL></CVE></CVE_LIST><VENDOR_REFERENCE_LIST><VENDOR_REFERENCE><ID><![CDATA[EXB-2026-05]]></ID><URL><![CDATA[https://vendor.example.test/EXB-2026-05]]></URL></VENDOR_REFERENCE></VENDOR_REFERENCE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900005.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Update ExampleBrowser to the latest version.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900006</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>3</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Weak Service Permissions Detected]]></TITLE>
+        <CATEGORY>Local</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900006.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Restrict write access to the service binary to administrators.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900007</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>4</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Linux Security Update for kernel (ELSA-2026-007)]]></TITLE>
+        <CATEGORY>OEL</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1007]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1007]]></URL></CVE></CVE_LIST><VENDOR_REFERENCE_LIST><VENDOR_REFERENCE><ID><![CDATA[ELSA-2026-007]]></ID><URL><![CDATA[https://vendor.example.test/ELSA-2026-007]]></URL></VENDOR_REFERENCE></VENDOR_REFERENCE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900007.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Apply the kernel update and reboot.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900008</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>3</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Widget Information Disclosure Vulnerability]]></TITLE>
+        <CATEGORY>General remote services</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1008]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1008]]></URL></CVE></CVE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900008.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Contact the vendor for an update.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900009</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>5</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Server OS Remote Code Execution (EXSA-2026-009)]]></TITLE>
+        <CATEGORY>Windows</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1009]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1009]]></URL></CVE></CVE_LIST><VENDOR_REFERENCE_LIST><VENDOR_REFERENCE><ID><![CDATA[EXSA-2026-009]]></ID><URL><![CDATA[https://vendor.example.test/EXSA-2026-009]]></URL></VENDOR_REFERENCE></VENDOR_REFERENCE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900009.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Install the out of band security update.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900010</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>5</SEVERITY_LEVEL>
+        <TITLE><![CDATA[ExampleTool Remote Code Execution Vulnerability]]></TITLE>
+        <CATEGORY>Local</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1010]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1010]]></URL></CVE></CVE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900010.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>No patches or fixes have been made available at this time. Restrict access to the service.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900011</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>3</SEVERITY_LEVEL>
+        <TITLE><![CDATA[ExampleBrowser Information Disclosure (EXB-2026-11)]]></TITLE>
+        <CATEGORY>Local</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1011]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1011]]></URL></CVE></CVE_LIST><VENDOR_REFERENCE_LIST><VENDOR_REFERENCE><ID><![CDATA[EXB-2026-11]]></ID><URL><![CDATA[https://vendor.example.test/EXB-2026-11]]></URL></VENDOR_REFERENCE></VENDOR_REFERENCE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900011.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Update ExampleBrowser to the latest version.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900012</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>3</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Protocol Enabled]]></TITLE>
+        <CATEGORY>Windows</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900012.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Disable the example protocol.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900013</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>3</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Runtime 8 Configuration Weakness]]></TITLE>
+        <CATEGORY>Local</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900013.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Apply the vendor configuration guidance.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900014</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>3</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Linux Security Update for openssl (ELSA-2026-014)]]></TITLE>
+        <CATEGORY>OEL</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        <CVE_LIST><CVE><ID><![CDATA[CVE-2099-1014]]></ID><URL><![CDATA[https://cve.example.test/CVE-2099-1014]]></URL></CVE></CVE_LIST><VENDOR_REFERENCE_LIST><VENDOR_REFERENCE><ID><![CDATA[ELSA-2026-014]]></ID><URL><![CDATA[https://vendor.example.test/ELSA-2026-014]]></URL></VENDOR_REFERENCE></VENDOR_REFERENCE_LIST>
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900014.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Apply the package update.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+      <VULN>
+        <QID>900015</QID>
+        <VULN_TYPE>Vulnerability</VULN_TYPE>
+        <SEVERITY_LEVEL>2</SEVERITY_LEVEL>
+        <TITLE><![CDATA[Example Low Severity Banner Disclosure]]></TITLE>
+        <CATEGORY>General remote services</CATEGORY>
+        <PATCHABLE>1</PATCHABLE>
+        <PCI_FLAG>1</PCI_FLAG>
+        
+        <DIAGNOSIS><![CDATA[Synthetic diagnosis for QID 900015.]]></DIAGNOSIS>
+        <SOLUTION><![CDATA[<P>Hide the banner.</P>]]></SOLUTION>
+        <CVSS><BASE>6.8</BASE><TEMPORAL>5.9</TEMPORAL></CVSS>
+        <CVSS_V3><BASE>8.1</BASE><TEMPORAL>7.3</TEMPORAL></CVSS_V3>
+      </VULN>
+    </VULN_LIST>
+  </RESPONSE>
+</KNOWLEDGE_BASE_VULN_LIST_OUTPUT>

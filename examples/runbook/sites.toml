@@ -1,0 +1,13 @@
+# qualys runbook: site list (SYNTHETIC EXAMPLE).
+# Copy beside config.toml and replace with your own site tags.
+# Each site code is exactly the Qualys asset tag name; --site SITE-A selects
+# hosts with the tag SITE-A. owner and team are optional defaults shown on the
+# Summary tab.
+
+[[site]]
+tag = "SITE-A"
+owner = "Example Infrastructure Lead"
+team = "Infrastructure Team"
+
+[[site]]
+tag = "SITE-B"
