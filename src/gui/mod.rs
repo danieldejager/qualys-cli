@@ -52,6 +52,14 @@ pub fn load(
     password: &str,
 ) -> Result<Loaded, String> {
     match query {
+        Query::CveInTag { cve, .. } => load(
+            &Query::Cve(cve.clone()),
+            kb_fetch,
+            det_fetch,
+            settings,
+            username,
+            password,
+        ),
         Query::Cve(cve) => {
             let vulns = kb::cve_vulns(kb_fetch, settings, username, password, cve)?;
             Ok(Loaded::Cve {
@@ -117,6 +125,56 @@ pub fn load(
                 patchable: report.patchable,
             })
         }
+        Query::QidInTag { qid, tag } => {
+            let Loaded::Qid {
+                vuln,
+                hosts,
+                truncated,
+            } = load(
+                &Query::Qid(*qid),
+                kb_fetch,
+                det_fetch,
+                settings,
+                username,
+                password,
+            )?
+            else {
+                unreachable!("QID lookup result")
+            };
+            // Same detection status and request as the plain QID lookup,
+            // plus the Host List Detection tag filter.
+            let mut form =
+                hosts::detection_form(&[*qid], hosts::DEFAULT_STATUS, hosts::DEFAULT_LIMIT);
+            hosts::apply_tags(&mut form, std::slice::from_ref(tag), "any");
+            let Collected {
+                hosts: tagged,
+                truncated: tag_truncated,
+                ..
+            } = hosts::collect(det_fetch, settings, username, password, &form, None)
+                .map_err(|e| tag_error(tag, e))?;
+            // The unfiltered lookup already found hosts, so an empty tagged
+            // result means the tag is unknown or holds none of them.
+            if tagged.is_empty() && !hosts.is_empty() {
+                let mut probe =
+                    hosts::detection_form(&[], hosts::DEFAULT_STATUS, hosts::DEFAULT_LIMIT);
+                hosts::apply_tags(&mut probe, std::slice::from_ref(tag), "any");
+                let seen = hosts::collect(det_fetch, settings, username, password, &probe, None)
+                    .map_err(|e| tag_error(tag, e))?;
+                if seen.hosts.is_empty() {
+                    return Err(format!(
+                        "No hosts tagged {tag} were found: the tag may be unknown, or no tagged host has an open detection"
+                    ));
+                }
+                return Err(format!(
+                    "Nothing matches QID {qid} in tag {tag}: hosts carry the tag, but none has an open detection for this QID"
+                ));
+            }
+            Ok(Loaded::Qid {
+                vuln,
+                hosts: tagged,
+                truncated: truncated.or(tag_truncated),
+            })
+        }
         Query::Qid(q) => {
             let ids = q.to_string();
             let form = [
@@ -139,6 +197,15 @@ pub fn load(
                 truncated,
             })
         }
+    }
+}
+
+/// Plain wording for a detection request error while a tag filter is set.
+fn tag_error(tag: &str, e: String) -> String {
+    if e.to_ascii_lowercase().contains("tag") {
+        format!("Unknown tag '{tag}', or the tag could not be used: {e}")
+    } else {
+        e
     }
 }
 
@@ -576,5 +643,144 @@ mod tests {
         )
         .unwrap_err();
         assert!(!e.contains(PW));
+    }
+
+    fn form_value<'a>(f: &'a [(&str, &str)], k: &str) -> Option<&'a str> {
+        f.iter().find(|(n, _)| *n == k).map(|(_, v)| *v)
+    }
+
+    #[test]
+    fn qid_in_tag_sends_the_tag_filter_and_returns_tagged_hosts() {
+        let det_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            assert_eq!(form_value(f, "qids"), Some("900001"));
+            assert_eq!(form_value(f, "status"), Some("New,Active,Re-Opened"));
+            if form_value(f, "use_tags").is_some() {
+                assert_eq!(form_value(f, "tag_set_by"), Some("name"));
+                assert_eq!(form_value(f, "tag_include_selector"), Some("any"));
+                assert_eq!(form_value(f, "tag_set_include"), Some("SITE-A"));
+            }
+            Ok((200, HOSTS.to_string()))
+        };
+        let kb_fetch =
+            |_: &Settings, _: &str, _: &str, _: &[(&str, &str)]| Ok((200, KB.to_string()));
+        let q = Query::QidInTag {
+            qid: 900001,
+            tag: "SITE-A".into(),
+        };
+        let r = load(
+            &q,
+            &kb_fetch,
+            &det_fetch,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap();
+        let Loaded::Qid { hosts, .. } = r else {
+            panic!()
+        };
+        assert_eq!(hosts.len(), 3);
+    }
+
+    #[test]
+    fn cve_in_tag_only_resolves_the_cve() {
+        let kb_fetch = |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            assert!(f.iter().any(|(k, v)| *k == "cve" && *v == "CVE-2099-0001"));
+            Ok((200, KB.to_string()))
+        };
+        let q = Query::CveInTag {
+            cve: "CVE-2099-0001".into(),
+            tag: "SITE-A".into(),
+        };
+        let r = load(
+            &q,
+            &kb_fetch,
+            &never,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap();
+        let Loaded::Cve { vulns, .. } = r else {
+            panic!()
+        };
+        assert_eq!(vulns.len(), 2);
+    }
+
+    #[test]
+    fn qid_in_tag_says_plainly_when_nothing_matches_or_the_tag_is_unknown() {
+        let kb_fetch =
+            |_: &Settings, _: &str, _: &str, _: &[(&str, &str)]| Ok((200, KB.to_string()));
+        let empty = include_str!("../testdata/hosts_empty_synthetic.xml");
+        let q = Query::QidInTag {
+            qid: 900001,
+            tag: "SITE-B".into(),
+        };
+        // Tagged request empty, unfiltered QID has hosts, tag probe has hosts:
+        // the tag exists but nothing in it matches the QID.
+        let det_fetch = move |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            let tagged = form_value(f, "use_tags").is_some();
+            let with_qid = form_value(f, "qids").is_some();
+            if tagged && with_qid {
+                Ok((200, empty.to_string()))
+            } else {
+                Ok((200, HOSTS.to_string()))
+            }
+        };
+        let e = load(
+            &q,
+            &kb_fetch,
+            &det_fetch,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap_err();
+        assert!(
+            e.starts_with("Nothing matches QID 900001 in tag SITE-B"),
+            "{e}"
+        );
+
+        // Tag probe empty too: the tag may be unknown.
+        let det_fetch = move |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            if form_value(f, "use_tags").is_some() {
+                Ok((200, empty.to_string()))
+            } else {
+                Ok((200, HOSTS.to_string()))
+            }
+        };
+        let e = load(
+            &q,
+            &kb_fetch,
+            &det_fetch,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap_err();
+        assert!(e.starts_with("No hosts tagged SITE-B were found"), "{e}");
+
+        // The API rejects the tag.
+        let err = include_str!("../testdata/simple_return_error_synthetic.xml").replace(
+            "parameter ids has invalid value",
+            "tag SITE-B does not exist",
+        );
+        let det_fetch = move |_: &Settings, _: &str, _: &str, f: &[(&str, &str)]| {
+            if form_value(f, "use_tags").is_some() {
+                Ok((200, err.clone()))
+            } else {
+                Ok((200, HOSTS.to_string()))
+            }
+        };
+        let e = load(
+            &q,
+            &kb_fetch,
+            &det_fetch,
+            &settings("https://unused.invalid"),
+            "alice",
+            PW,
+        )
+        .unwrap_err();
+        assert!(e.starts_with("Unknown tag 'SITE-B'"), "{e}");
     }
 }

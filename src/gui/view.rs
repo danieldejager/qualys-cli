@@ -491,6 +491,7 @@ fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'
     match screen {
         Screen::Search => &[
             ("ENTER", "Search"),
+            ("TAB", "Field"),
             ("ESC", "Back"),
             ("F2", "Runbook"),
             ("Q", "Quit"),
@@ -621,19 +622,32 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
             c.sides(prompt);
             let x = put(c.buf, 2, prompt, "SEARCH   : ", t.label, 11);
             let x = put(c.buf, x, prompt, &app.input, t.value, w - 3 - x);
-            put(c.buf, x, prompt, "█", t.value, 1);
-            c.text(prompt + 1, "", t.base);
+            if !app.tag_focus {
+                put(c.buf, x, prompt, "█", t.value, 1);
+            }
+            c.sides(prompt + 1);
+            let x = put(c.buf, 2, prompt + 1, "TAG      : ", t.label, 11);
+            let x = put(c.buf, x, prompt + 1, &app.tag_input, t.value, w - 3 - x);
+            if app.tag_focus {
+                put(c.buf, x, prompt + 1, "█", t.value, 1);
+            }
+            c.text(prompt + 2, "", t.base);
             c.text(
-                prompt + 2,
+                prompt + 3,
                 "Type a QID, a CVE id (CVE-YYYY-NNNN), or tag:Name.",
                 t.base,
             );
             c.text(
-                prompt + 3,
+                prompt + 4,
                 "IP, hostname, or findings:host lists severity 3-5 QIDs.",
                 t.base,
             );
-            let divider = prompt + 4;
+            c.text(
+                prompt + 5,
+                "TAB moves to TAG: a tag there limits a QID or CVE search.",
+                t.base,
+            );
+            let divider = prompt + 6;
             for y in divider..h - 4 {
                 c.sides(y);
             }
@@ -848,6 +862,10 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
         StatusKind::Loading => format!("LOADING: {}  (ESC cancels)", app.status),
         StatusKind::Error => format!("ERROR: {}", app.status),
         StatusKind::Info => app.status.clone(),
+    };
+    let status = match app.note() {
+        Some(note) if app.status_kind != StatusKind::Loading => format!("{status}  {note}"),
+        _ => status,
     };
     c.text(h - 3, &status, status_style);
     c.sides(h - 2);
@@ -1086,6 +1104,7 @@ pub mod tests {
         let b = term.backend().buffer().clone();
         assert_eq!(b[(1, 3)].symbol(), "▀");
         assert!(row_text(&b, 18).contains("SEARCH"), "{}", row_text(&b, 18));
+        assert!(row_text(&b, 19).contains("TAG"), "{}", row_text(&b, 19));
     }
 
     #[test]

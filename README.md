@@ -396,6 +396,18 @@ Type and press Enter:
 - `tag:Web-Tier`, `tag:Web-Tier,SITE-A` (any) or `tag:all:Web-Tier,SITE-A` (every tag): the tagged hosts and their detections;
 - an IP or hostname, or `findings:192.0.2.10`, `findings:host01.example.test`, `findings:tag:SITE-A`: open findings severity 3 to 5.
 
+#### TAG field
+
+The search screen has an optional TAG field under SEARCH. TAB and SHIFT+TAB move between the two fields, and ENTER runs the search from either field.
+
+- SEARCH is a QID or a CVE id and TAG is filled: the affected hosts are limited to hosts that carry that Qualys asset tag (the same Host List Detection tag filter as `qualys hosts --tag`). A CVE that maps to several QIDs keeps the tag for every QID you pick. The detection status stays New, Active and Re-Opened, as for a QID search without a tag.
+- TAG empty: the search behaves exactly as before.
+- SEARCH is an IP, a hostname, `findings:host` or `tag:Name` and TAG is filled: the tag is ignored, the search runs as normal, and a one-line note says that a tag only applies to QID or CVE searches.
+- `tag:Name` in SEARCH keeps working as before.
+- If the tag is unknown, or hosts carry it but none has an open detection for the QID, the status line says so.
+
+The command line equivalent is `qualys hosts --qid 900001 --tag SITE-A` or `qualys hosts --cve CVE-2099-0001 --tag SITE-A`, which already existed. When no host matches, it now names the tag.
+
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER opens detail; ESC goes back or cancels a lookup; `/` or S starts a new search; E then C or J exports CSV or JSON (never overwrites; formula-injection guard applied); C copies IPs through the terminal (OSC 52); F2 opens the Runbook screen; Q or Ctrl+C quits.
 
 ### Runbook screen
