@@ -703,6 +703,18 @@ pub fn run(args: &Args, ctx: &mut Ctx, kb_fetch: &kb::Fetcher) -> Result<(), Str
         );
     }
     if hosts.is_empty() {
+        if !qid_strs.is_empty() && !tags.is_empty() {
+            writeln!(
+                ctx.out,
+                "No hosts found for QID {} with tag {} ({}) and status {}. If the tag name is wrong or new, check it.",
+                qid_strs.join(","),
+                tags.join(","),
+                tag_match.as_deref().unwrap_or("any"),
+                status
+            )
+            .map_err(w)?;
+            return Ok(());
+        }
         if qid_strs.is_empty() {
             writeln!(
                 ctx.out,

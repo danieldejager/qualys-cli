@@ -16,6 +16,16 @@ pub enum Query {
     Qid(u64),
     /// Normalised to upper case, for example CVE-2024-12345.
     Cve(String),
+    /// A QID, limited to hosts carrying this asset tag (TAG field).
+    QidInTag {
+        qid: u64,
+        tag: String,
+    },
+    /// A CVE id, limited to hosts carrying this asset tag (TAG field).
+    CveInTag {
+        cve: String,
+        tag: String,
+    },
     /// Asset tag names. `match_mode` is `any` or `all`.
     Tags {
         names: Vec<String>,
@@ -177,6 +187,37 @@ fn cve_prefix_continues(input: &str, c: char) -> bool {
         || (input.to_ascii_uppercase().starts_with("CVE-") && (c.is_ascii_digit() || c == '-'))
 }
 
+/// Note shown when the TAG field is filled for a search it does not apply to.
+pub const TAG_IGNORED: &str =
+    "Note: a tag only applies to QID or CVE searches; the TAG field was ignored";
+
+/// Parse the TAG field: empty is no tag, otherwise one asset tag name.
+pub fn parse_tag_field(input: &str) -> Result<Option<String>, String> {
+    let s = input.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let names = crate::hosts::parse_tag_names(&[s.to_string()])
+        .map_err(|e| format!("invalid TAG '{s}': {e}"))?;
+    if names.len() != 1 {
+        return Err(format!("invalid TAG '{s}': enter one tag name"));
+    }
+    Ok(names.into_iter().next())
+}
+
+/// Apply the TAG field to a parsed search. The tag limits QID and CVE
+/// searches; for any other search it is ignored and the note is set.
+pub fn with_tag(query: Query, tag: Option<String>) -> (Query, Option<&'static str>) {
+    let Some(tag) = tag else {
+        return (query, None);
+    };
+    match query {
+        Query::Qid(qid) => (Query::QidInTag { qid, tag }, None),
+        Query::Cve(cve) => (Query::CveInTag { cve, tag }, None),
+        other => (other, Some(TAG_IGNORED)),
+    }
+}
+
 /// Character to append to the search box, or none when the key is not
 /// part of a QID, CVE id, IP, hostname, or `tag:` / `findings:` search.
 /// Tag names keep their case.
@@ -299,6 +340,14 @@ pub enum Loaded {
 pub struct App {
     pub screen: Screen,
     pub input: String,
+    /// Optional TAG field under SEARCH: limits QID and CVE searches.
+    pub tag_input: String,
+    /// True while the TAG field has the keyboard focus.
+    pub tag_focus: bool,
+    /// Asset tag limiting the current QID or CVE lookup (TAG field).
+    pub limit_tag: Option<String>,
+    /// One-line note for the current search, for example an ignored TAG.
+    pub note: Option<String>,
     pub status: String,
     pub status_kind: StatusKind,
     /// Id of the request in flight, if any.
@@ -341,13 +390,17 @@ pub const RUNBOOK_HINT: &str =
     "UP/DOWN field, LEFT/RIGHT or SPACE change, type in text fields, ENTER builds";
 
 pub const SEARCH_HINT: &str =
-    "Type a QID, CVE, IP, hostname, tag:Name, or findings:host and press ENTER";
+    "QID, CVE, IP, hostname, tag:Name, findings:host. TAB: TAG. ENTER: search";
 
 impl App {
     pub fn new() -> Self {
         App {
             screen: Screen::Search,
             input: String::new(),
+            tag_input: String::new(),
+            tag_focus: false,
+            limit_tag: None,
+            note: None,
             status: SEARCH_HINT.into(),
             status_kind: StatusKind::Info,
             pending: None,
@@ -391,6 +444,11 @@ impl App {
         self.status_kind = StatusKind::Error;
     }
 
+    /// The note for this search, if any, shown as one extra status line.
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
     fn fetch(&mut self, query: Query) -> Action {
         self.next_id += 1;
         let id = self.next_id;
@@ -398,6 +456,12 @@ impl App {
         let what = match &query {
             Query::Qid(q) => format!("Loading QID {q} and affected hosts..."),
             Query::Cve(c) => format!("Looking up {c} in the Knowledge Base..."),
+            Query::QidInTag { qid, tag } => {
+                format!("Loading QID {qid} and affected hosts tagged {tag}...")
+            }
+            Query::CveInTag { cve, tag } => {
+                format!("Looking up {cve} in the Knowledge Base (tag {tag})...")
+            }
             Query::Tags { names, match_mode } => {
                 format!(
                     "Loading hosts tagged {} ({match_mode})...",
@@ -447,6 +511,8 @@ impl App {
     fn new_search(&mut self) {
         self.screen = Screen::Search;
         self.input.clear();
+        self.tag_input.clear();
+        self.tag_focus = false;
         self.pending = None;
         self.info(SEARCH_HINT);
     }
@@ -546,23 +612,48 @@ impl App {
         }
     }
 
+    /// ENTER on the search screen: parse SEARCH, apply the TAG field.
+    fn submit_search(&mut self) -> Action {
+        if self.loading() {
+            return Action::None;
+        }
+        let query = match parse_query(&self.input) {
+            Ok(q) => q,
+            Err(e) => {
+                self.error(e);
+                return Action::None;
+            }
+        };
+        let tag = match parse_tag_field(&self.tag_input) {
+            Ok(t) => t,
+            Err(e) => {
+                self.error(e);
+                return Action::None;
+            }
+        };
+        let (query, note) = with_tag(query, tag);
+        self.limit_tag = match &query {
+            Query::QidInTag { tag, .. } | Query::CveInTag { tag, .. } => Some(tag.clone()),
+            _ => None,
+        };
+        self.note = note.map(str::to_string);
+        self.fetch(query)
+    }
+
     fn key_search(&mut self, code: KeyCode) -> Action {
         match code {
             KeyCode::F(2) if !self.loading() => Action::OpenRunbook,
-            KeyCode::Enter => {
-                if self.loading() {
-                    return Action::None;
-                }
-                match parse_query(&self.input) {
-                    Ok(q) => self.fetch(q),
-                    Err(e) => {
-                        self.error(e);
-                        Action::None
-                    }
-                }
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.tag_focus = !self.tag_focus;
+                Action::None
             }
+            KeyCode::Enter => self.submit_search(),
             KeyCode::Backspace => {
-                self.input.pop();
+                if self.tag_focus {
+                    self.tag_input.pop();
+                } else {
+                    self.input.pop();
+                }
                 Action::None
             }
             KeyCode::Esc => {
@@ -577,7 +668,18 @@ impl App {
                     self.info("");
                 } else {
                     self.input.clear();
+                    self.tag_input.clear();
                     self.info(SEARCH_HINT);
+                }
+                Action::None
+            }
+            KeyCode::Char(c) if self.tag_focus => {
+                // Tag names keep their case.
+                if (c.is_alphanumeric() || " ,._+-/()".contains(c))
+                    && self.tag_input.len() < MAX_INPUT
+                    && !self.loading()
+                {
+                    self.tag_input.push(c);
                 }
                 Action::None
             }
@@ -598,7 +700,10 @@ impl App {
         match code {
             KeyCode::Enter if !self.loading() => match self.picks.get(self.pick_sel) {
                 Some(v) => match v.qid.parse::<u64>() {
-                    Ok(q) => self.fetch(Query::Qid(q)),
+                    Ok(q) => match self.limit_tag.clone() {
+                        Some(tag) => self.fetch(Query::QidInTag { qid: q, tag }),
+                        None => self.fetch(Query::Qid(q)),
+                    },
                     Err(_) => {
                         self.error(format!("invalid QID in response: '{}'", v.qid));
                         Action::None
@@ -803,7 +908,20 @@ impl App {
         self.pending = None;
         match result {
             Err(e) => {
-                self.error(e);
+                match &self.limit_tag {
+                    // Messages already worded for the tag are shown as they are.
+                    Some(_)
+                        if e.starts_with("Unknown tag")
+                            || e.starts_with("No hosts tagged")
+                            || e.starts_with("Nothing matches") =>
+                    {
+                        self.error(e)
+                    }
+                    Some(tag) if e.to_ascii_lowercase().contains("tag") => self.error(format!(
+                        "Unknown tag '{tag}', or the tag could not be used: {e}"
+                    )),
+                    _ => self.error(e),
+                }
                 Action::None
             }
             Ok(Loaded::Cve { cve, vulns }) => {
@@ -816,7 +934,10 @@ impl App {
                         Action::None
                     }
                     1 => match self.picks[0].qid.parse::<u64>() {
-                        Ok(q) => self.fetch(Query::Qid(q)),
+                        Ok(q) => match self.limit_tag.clone() {
+                            Some(tag) => self.fetch(Query::QidInTag { qid: q, tag }),
+                            None => self.fetch(Query::Qid(q)),
+                        },
                         Err(_) => {
                             self.error("invalid QID in response");
                             Action::None
@@ -824,7 +945,12 @@ impl App {
                     },
                     n => {
                         self.screen = Screen::Pick;
-                        self.info(format!("{cve} maps to {n} QIDs: pick one"));
+                        match &self.limit_tag {
+                            Some(tag) => self.info(format!(
+                                "{cve} maps to {n} QIDs: pick one; hosts are limited to tag {tag}"
+                            )),
+                            None => self.info(format!("{cve} maps to {n} QIDs: pick one")),
+                        }
                         Action::None
                     }
                 }
@@ -840,13 +966,23 @@ impl App {
                 }
                 let msg = match (&truncated, hosts.len()) {
                     (Some(t), n) => format!("{n} hosts loaded, TRUNCATED: {t}"),
-                    (None, 0) => "No hosts with an open detection for this QID".to_string(),
-                    (None, n) => format!("{n} hosts loaded"),
+                    (None, 0) => match &self.limit_tag {
+                        Some(tag) => format!(
+                            "No hosts tagged {tag} have an open detection for QID {}. Check the tag name if the tag is new",
+                            vuln.qid
+                        ),
+                        None => "No hosts with an open detection for this QID".to_string(),
+                    },
+                    (None, n) => match &self.limit_tag {
+                        Some(tag) => format!("{n} hosts tagged {tag} loaded"),
+                        None => format!("{n} hosts loaded"),
+                    },
                 };
                 self.tags.clear();
                 self.tag_match.clear();
                 self.findings_view = false;
                 self.finding_rows.clear();
+                self.note = None;
                 self.vuln = Some(*vuln);
                 self.hosts = hosts;
                 self.truncated = truncated;
@@ -1401,5 +1537,182 @@ mod tests {
         assert_eq!(move_sel(0, 0, 5, KeyCode::Down), 0);
         assert_eq!(move_sel(7, 3, 5, KeyCode::Up), 1);
         assert_eq!(move_sel(0, 3, 0, KeyCode::PageDown), 1);
+    }
+
+    fn enter(app: &mut App) -> Action {
+        app.on_key(key(KeyCode::Enter))
+    }
+
+    #[test]
+    fn tab_moves_between_search_and_tag_and_enter_runs_from_either() {
+        let mut a = App::new();
+        typ(&mut a, "900001");
+        a.on_key(key(KeyCode::Tab));
+        assert!(a.tag_focus);
+        typ(&mut a, "SITE-A");
+        assert_eq!(
+            (a.input.as_str(), a.tag_input.as_str()),
+            ("900001", "SITE-A")
+        );
+        a.on_key(key(KeyCode::BackTab));
+        assert!(!a.tag_focus);
+        a.on_key(key(KeyCode::Backspace));
+        assert_eq!(a.input, "90000");
+        typ(&mut a, "1");
+        // Enter from the TAG field runs the search.
+        a.on_key(key(KeyCode::Tab));
+        assert_eq!(
+            enter(&mut a),
+            Action::Fetch {
+                id: 1,
+                query: Query::QidInTag {
+                    qid: 900001,
+                    tag: "SITE-A".into()
+                }
+            }
+        );
+    }
+
+    #[test]
+    fn qid_plus_tag_and_cve_plus_tag_limit_to_the_tag() {
+        let mut a = App::new();
+        typ(&mut a, "900001");
+        a.on_key(key(KeyCode::Tab));
+        typ(&mut a, "Web-Tier");
+        let Action::Fetch { query, .. } = enter(&mut a) else {
+            panic!()
+        };
+        assert_eq!(
+            query,
+            Query::QidInTag {
+                qid: 900001,
+                tag: "Web-Tier".into()
+            }
+        );
+        assert_eq!(a.limit_tag.as_deref(), Some("Web-Tier"));
+        assert_eq!(a.note(), None);
+
+        let mut a = App::new();
+        typ(&mut a, "cve-2099-0001");
+        a.on_key(key(KeyCode::Tab));
+        typ(&mut a, "SITE-B");
+        let Action::Fetch { id, query } = enter(&mut a) else {
+            panic!()
+        };
+        assert_eq!(
+            query,
+            Query::CveInTag {
+                cve: "CVE-2099-0001".into(),
+                tag: "SITE-B".into()
+            }
+        );
+        // Several QIDs: the pick keeps the tag for whichever QID is chosen.
+        let vulns: Vec<Vuln> = [900001, 900002]
+            .iter()
+            .map(|q| Vuln {
+                qid: q.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        assert_eq!(
+            a.on_loaded(
+                id,
+                Ok(Loaded::Cve {
+                    cve: "CVE-2099-0001".into(),
+                    vulns
+                })
+            ),
+            Action::None
+        );
+        assert_eq!(a.screen, Screen::Pick);
+        assert!(a.status.contains("tag SITE-B"), "{}", a.status);
+        a.on_key(key(KeyCode::Down));
+        assert_eq!(
+            enter(&mut a),
+            Action::Fetch {
+                id: id + 1,
+                query: Query::QidInTag {
+                    qid: 900002,
+                    tag: "SITE-B".into()
+                }
+            }
+        );
+    }
+
+    #[test]
+    fn empty_tag_searches_exactly_as_today() {
+        for (typed, want) in [
+            ("900001", Query::Qid(900001)),
+            ("CVE-2099-0001", Query::Cve("CVE-2099-0001".into())),
+            ("tag:Web-Tier", parse_query("tag:Web-Tier").unwrap()),
+            ("192.0.2.10", parse_query("192.0.2.10").unwrap()),
+        ] {
+            let mut plain = App::new();
+            typ(&mut plain, typed);
+            let a1 = enter(&mut plain);
+            let mut tabbed = App::new();
+            typ(&mut tabbed, typed);
+            tabbed.on_key(key(KeyCode::Tab));
+            typ(&mut tabbed, "   ");
+            let a2 = enter(&mut tabbed);
+            assert_eq!(a1, a2, "{typed}");
+            let Action::Fetch { query, .. } = a1 else {
+                panic!("{typed}")
+            };
+            assert_eq!(query, want, "{typed}");
+            assert_eq!(tabbed.limit_tag, None);
+            assert_eq!(tabbed.note(), None);
+        }
+    }
+
+    #[test]
+    fn ip_hostname_or_findings_with_tag_ignores_the_tag_with_a_note() {
+        for typed in [
+            "192.0.2.10",
+            "host01.example.test",
+            "findings:host02.example.test",
+            "tag:Web-Tier",
+        ] {
+            let mut a = App::new();
+            typ(&mut a, typed);
+            a.on_key(key(KeyCode::Tab));
+            typ(&mut a, "SITE-A");
+            let Action::Fetch { query, .. } = enter(&mut a) else {
+                panic!("{typed}")
+            };
+            assert_eq!(query, parse_query(typed).unwrap(), "{typed}");
+            assert_eq!(a.note(), Some(TAG_IGNORED), "{typed}");
+            assert_eq!(a.limit_tag, None);
+        }
+    }
+
+    #[test]
+    fn invalid_tag_field_is_an_error_and_unknown_tag_is_plain() {
+        let mut a = App::new();
+        typ(&mut a, "900001");
+        a.on_key(key(KeyCode::Tab));
+        typ(&mut a, "SITE-A,SITE-B");
+        assert_eq!(enter(&mut a), Action::None);
+        assert_eq!(a.status_kind, StatusKind::Error);
+        assert!(a.status.contains("one tag name"), "{}", a.status);
+
+        let mut a = App::new();
+        typ(&mut a, "900001");
+        a.on_key(key(KeyCode::Tab));
+        typ(&mut a, "SITE-A");
+        let Action::Fetch { id, .. } = enter(&mut a) else {
+            panic!()
+        };
+        a.on_loaded(
+            id,
+            Err("Nothing matches QID 900001 in tag SITE-A: hosts carry the tag, but none has an open detection for this QID".into()),
+        );
+        assert_eq!(a.status_kind, StatusKind::Error);
+        assert!(
+            a.status
+                .contains("Nothing matches QID 900001 in tag SITE-A"),
+            "{}",
+            a.status
+        );
     }
 }
