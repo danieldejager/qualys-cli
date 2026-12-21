@@ -59,7 +59,8 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           ./packaging/macos/build-dmg.sh target/release/qualys "$version" "$RUNNER_TEMP/qualys-ci.dmg"
           test -f "$RUNNER_TEMP/qualys-ci.dmg"
-          attach=$(hdiutil attach -nobrowse -readonly "$RUNNER_TEMP/qualys-ci.dmg" | awk '/\/Volumes\//{print $3; exit}')
+          # Volume name is "qualys-cli <version>", so the mount path contains a space.
+          attach=$(hdiutil attach -nobrowse -readonly "$RUNNER_TEMP/qualys-ci.dmg" | awk -F'\t' '/\/Volumes\//{print $NF; exit}')
           test -f "$attach/Install qualys-cli.pkg"
           hdiutil detach "$attach" >/dev/null
           echo "DMG smoke build ok"
