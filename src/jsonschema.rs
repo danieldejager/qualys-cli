@@ -288,20 +288,12 @@ pub struct RemoveDoc {
 #[schemars(deny_unknown_fields)]
 pub struct AuscertFreshDoc {
     pub interval_seconds: u64,
-    pub last_success_bulletins: Option<String>,
-    pub last_success_msins: Option<String>,
-    pub service_running: bool,
-    pub service_pid: Option<u32>,
-    pub heartbeat_unix: Option<i64>,
+    pub last_success_at: Option<String>,
     pub bulletins_stale: bool,
-    pub msins_stale: bool,
-    pub msins_skipped: bool,
-    pub msins_failed: bool,
-    pub msins_error: Option<String>,
-    pub bulletins_failed: bool,
+    pub last_fetch_failed: bool,
+    pub last_error: Option<String>,
     pub fetched: bool,
     pub fetch_note: Option<String>,
-    pub warning: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -310,8 +302,18 @@ pub struct AuscertStatusDoc {
     pub command: String,
     pub database: String,
     pub bulletins: i64,
-    pub msins: i64,
     pub freshness: AuscertFreshDoc,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertConfigureDoc {
+    pub command: String,
+    pub interval: String,
+    pub interval_seconds: u64,
+    pub database: String,
+    pub config_file: String,
+    pub rss_url: String,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -328,7 +330,6 @@ pub struct AuscertCompareRowDoc {
     pub alert_kind: String,
     pub alert_id: String,
     pub alert_title: String,
-    pub alert_severity: String,
     pub match_kind: String,
     pub host_name: String,
     pub host_ip: String,
@@ -349,7 +350,6 @@ pub struct AuscertCompareRowDoc {
 pub struct AuscertCompareDoc {
     pub command: String,
     pub database: String,
-    pub source: String,
     pub freshness: AuscertFreshDoc,
     pub notes: Vec<String>,
     pub truncated: Option<String>,
@@ -396,7 +396,6 @@ pub struct AuscertPolicyDoc {
 pub struct AuscertSlaDoc {
     pub command: String,
     pub database: String,
-    pub source: String,
     pub as_of: String,
     pub freshness: AuscertFreshDoc,
     pub policy: AuscertPolicyDoc,
@@ -419,6 +418,7 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
         ("uninstall", schema::<RemoveDoc>()),
         ("runbook", schema::<crate::runbook::RunbookDoc>()),
         ("auscert-status", schema::<AuscertStatusDoc>()),
+        ("auscert-configure", schema::<AuscertConfigureDoc>()),
         ("auscert-compare", schema::<AuscertCompareDoc>()),
         ("auscert-sla", schema::<AuscertSlaDoc>()),
         ("auscert-init-policy", schema::<AuscertInitDoc>()),

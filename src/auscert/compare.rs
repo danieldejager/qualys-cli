@@ -1,14 +1,13 @@
-//! Match AusCert bulletins and MSINs to Qualys hosts and detections.
+//! Match AusCert bulletins to Qualys hosts and detections.
 //!
-//! Bulletins have CVEs and no host. MSINs have an endpoint hostname and IP,
-//! and may also list CVEs. Matching uses the existing Knowledge Base and
-//! Host List Detection calls.
+//! Bulletins have CVEs and no host. Matching uses the existing Knowledge
+//! Base and Host List Detection calls.
 
-use super::db::{Bulletin, Msin};
+use super::db::Bulletin;
 use super::policy::Policy;
 use super::sla::{self, Verdict};
 use crate::config::Settings;
-use crate::findings::{self, HostFilter};
+use crate::findings;
 use crate::hosts::{self, Detection, Host};
 use crate::kb::{self, Vuln};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -20,7 +19,6 @@ pub struct MatchRow {
     pub alert_kind: String,
     pub alert_id: String,
     pub alert_title: String,
-    pub alert_severity: String,
     pub match_kind: String,
     pub host_name: String,
     pub host_ip: String,
@@ -68,8 +66,6 @@ pub struct CompareJob<'a> {
     pub username: &'a str,
     pub password: &'a str,
     pub bulletins: &'a [Bulletin],
-    pub msins: &'a [Msin],
-    pub source: &'a str,
     pub tags: &'a [String],
     pub tag_match: &'a str,
     pub limit: u32,
@@ -85,42 +81,24 @@ pub fn run_compare(job: &CompareJob<'_>) -> Result<CompareResult, String> {
     let username = job.username;
     let password = job.password;
     let bulletins = job.bulletins;
-    let msins = job.msins;
-    let source = job.source;
     let tags = job.tags;
     let tag_match = job.tag_match;
     let limit = job.limit;
     let policy = job.policy;
     let as_of_unix = job.as_of_unix;
     let as_of_text = job.as_of_text;
-    let want_bulletins = source != "msins";
-    let want_msins = source != "bulletins";
     let mut notes = Vec::new();
     let mut cves = BTreeSet::new();
-    if want_bulletins {
-        for b in bulletins {
-            for c in &b.cve_names {
-                match kb::parse_cve(c) {
-                    Ok(id) => {
-                        cves.insert(id);
-                    }
-                    Err(_) => notes.push(format!(
-                        "bulletin {} has an unusable CVE '{}'",
-                        b.bulletin_id, c
-                    )),
+    for b in bulletins {
+        for c in &b.cve_names {
+            match kb::parse_cve(c) {
+                Ok(id) => {
+                    cves.insert(id);
                 }
-            }
-        }
-    }
-    if want_msins {
-        for m in msins {
-            for c in &m.cves {
-                match kb::parse_cve(c) {
-                    Ok(id) => {
-                        cves.insert(id);
-                    }
-                    Err(_) => notes.push(format!("MSIN {} has an unusable CVE '{}'", m.id, c)),
-                }
+                Err(_) => notes.push(format!(
+                    "bulletin {} has an unusable CVE '{}'",
+                    b.bulletin_id, c
+                )),
             }
         }
     }
@@ -159,35 +137,6 @@ pub fn run_compare(job: &CompareJob<'_>) -> Result<CompareResult, String> {
         merge_hosts(&mut hosts_by_qid, got.hosts);
     }
 
-    let mut ip_hosts: HashMap<String, Vec<Host>> = HashMap::new();
-    if want_msins {
-        let mut ips: Vec<String> = msins
-            .iter()
-            .map(|m| m.endpoint_ip.trim().to_string())
-            .filter(|ip| !ip.is_empty())
-            .collect();
-        ips.sort();
-        ips.dedup();
-        for ip in ips {
-            let mut form = hosts::detection_form(&[], STATUS_ALL, limit);
-            if ip.parse::<std::net::Ipv4Addr>().is_ok() {
-                form.push(("ips", ip.clone()));
-            } else if ip.parse::<std::net::Ipv6Addr>().is_ok() {
-                form.push(("ipv6", ip.clone()));
-            } else {
-                notes.push(format!("MSIN endpoint IP '{ip}' is not an IP address"));
-                continue;
-            }
-            hosts::apply_tags(&mut form, tags, tag_match);
-            let got = hosts::collect(det_fetch, settings, username, password, &form, None)?;
-            if truncated.is_none() {
-                truncated = got.truncated;
-            }
-            merge_hosts(&mut hosts_by_qid, got.hosts.clone());
-            ip_hosts.insert(ip, got.hosts);
-        }
-    }
-
     let mut qid_nums: Vec<u64> = hosts_by_qid
         .iter()
         .flat_map(|h| h.detections.iter())
@@ -199,21 +148,8 @@ pub fn run_compare(job: &CompareJob<'_>) -> Result<CompareResult, String> {
     let kb_by_qid: HashMap<String, Vuln> = vulns.into_iter().map(|v| (v.qid.clone(), v)).collect();
 
     let mut rows = Vec::new();
-    if want_bulletins {
-        for b in bulletins {
-            rows.extend(match_bulletin(b, &cve_qids, &hosts_by_qid, &kb_by_qid));
-        }
-    }
-    if want_msins {
-        for m in msins {
-            rows.extend(match_msin(
-                m,
-                &cve_qids,
-                &hosts_by_qid,
-                &ip_hosts,
-                &kb_by_qid,
-            ));
-        }
+    for b in bulletins {
+        rows.extend(match_bulletin(b, &cve_qids, &hosts_by_qid, &kb_by_qid));
     }
 
     let sla_rows = sla_from_matches(
@@ -300,7 +236,6 @@ fn match_bulletin(
             "bulletin",
             &b.bulletin_id,
             &b.title,
-            "",
             "bulletin has no CVE names",
         )];
     }
@@ -310,7 +245,6 @@ fn match_bulletin(
             "bulletin",
             &b.bulletin_id,
             &b.title,
-            "",
             "no Knowledge Base QID for the bulletin CVEs",
         )];
     }
@@ -330,7 +264,6 @@ fn match_bulletin(
                     kind: "bulletin",
                     id: &b.bulletin_id,
                     title: &b.title,
-                    severity: "",
                     match_kind: "cve",
                 },
                 h,
@@ -345,178 +278,17 @@ fn match_bulletin(
             "bulletin",
             &b.bulletin_id,
             &b.title,
-            "",
             "no Qualys detection for the bulletin CVEs",
         ));
     }
     rows
 }
 
-fn match_msin(
-    m: &Msin,
-    cve_qids: &BTreeMap<String, Vec<u64>>,
-    hosts: &[Host],
-    ip_hosts: &HashMap<String, Vec<Host>>,
-    kb: &HashMap<String, Vuln>,
-) -> Vec<MatchRow> {
-    let matched_hosts = msin_hosts(m, hosts, ip_hosts);
-    if matched_hosts.is_empty() {
-        let note = if m.endpoint_ip.trim().is_empty() && m.endpoint_hostname.trim().is_empty() {
-            "MSIN has no endpoint hostname or IP"
-        } else if m.endpoint_ip.trim().is_empty() && m.cves.is_empty() {
-            "MSIN has a hostname but no IP or CVE, so Qualys cannot be queried by hostname alone"
-        } else {
-            "no Qualys host matched the MSIN endpoint"
-        };
-        return vec![unmatched("msin", &m.id, &msin_title(m), &m.severity, note)];
-    }
-    let qids = qid_set_for(&m.cves, cve_qids);
-    let mut rows = Vec::new();
-    for h in &matched_hosts {
-        if m.cves.is_empty() {
-            rows.push(MatchRow {
-                alert_kind: "msin".into(),
-                alert_id: m.id.clone(),
-                alert_title: msin_title(m),
-                alert_severity: m.severity.clone(),
-                match_kind: "host".into(),
-                host_name: findings::display_name(h),
-                host_ip: h.ip.clone(),
-                host_id: h.id.clone(),
-                qid: String::new(),
-                title: String::new(),
-                qualys_severity: String::new(),
-                status: String::new(),
-                patchable: String::new(),
-                cves: String::new(),
-                first_found: String::new(),
-                last_fixed: String::new(),
-                note: "host matched; MSIN lists no CVE".into(),
-            });
-            continue;
-        }
-        let mut any = false;
-        for d in &h.detections {
-            if !qids.is_empty() && !qids.contains(&d.qid) {
-                continue;
-            }
-            let vuln = kb.get(&d.qid);
-            let shared = overlap(&m.cves, &kb_cves(vuln));
-            if shared.is_empty() {
-                continue;
-            }
-            any = true;
-            rows.push(hit_row(
-                AlertBits {
-                    kind: "msin",
-                    id: &m.id,
-                    title: &msin_title(m),
-                    severity: &m.severity,
-                    match_kind: "host_and_cve",
-                },
-                h,
-                d,
-                vuln,
-                &shared,
-            ));
-        }
-        if !any {
-            rows.push(MatchRow {
-                alert_kind: "msin".into(),
-                alert_id: m.id.clone(),
-                alert_title: msin_title(m),
-                alert_severity: m.severity.clone(),
-                match_kind: "host".into(),
-                host_name: findings::display_name(h),
-                host_ip: h.ip.clone(),
-                host_id: h.id.clone(),
-                qid: String::new(),
-                title: String::new(),
-                qualys_severity: String::new(),
-                status: String::new(),
-                patchable: String::new(),
-                cves: m.cves.join(", "),
-                first_found: String::new(),
-                last_fixed: String::new(),
-                note: "host matched; no Qualys detection shares the MSIN CVEs".into(),
-            });
-        }
-    }
-    rows
-}
-
-fn msin_hosts<'a>(
-    m: &Msin,
-    hosts: &'a [Host],
-    ip_hosts: &'a HashMap<String, Vec<Host>>,
-) -> Vec<&'a Host> {
-    let mut out: Vec<&Host> = Vec::new();
-    let ip = m.endpoint_ip.trim();
-    if !ip.is_empty() {
-        if let Some(list) = ip_hosts.get(ip) {
-            for h in list {
-                if host_ip_eq(h, ip) {
-                    out.push(h);
-                }
-            }
-        }
-        for h in hosts {
-            if host_ip_eq(h, ip) && !out.iter().any(|e| e.id == h.id && e.ip == h.ip) {
-                out.push(h);
-            }
-        }
-    }
-    let name = m.endpoint_hostname.trim();
-    if !name.is_empty() {
-        let filter = HostFilter::Name(name.to_string());
-        let pool: Vec<&Host> = if out.is_empty() {
-            hosts.iter().collect()
-        } else {
-            out.clone()
-        };
-        let named: Vec<&Host> = pool
-            .iter()
-            .copied()
-            .filter(|h| findings::host_matches(h, &filter))
-            .collect();
-        if !named.is_empty() {
-            return named;
-        }
-        if ip.is_empty() {
-            for h in hosts {
-                if findings::host_matches(h, &filter) {
-                    out.push(h);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn host_ip_eq(h: &Host, ip: &str) -> bool {
-    match (
-        h.ip.parse::<std::net::IpAddr>(),
-        ip.parse::<std::net::IpAddr>(),
-    ) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => h.ip.trim() == ip,
-    }
-}
-
-fn msin_title(m: &Msin) -> String {
-    if !m.exposure_name.is_empty() {
-        m.exposure_name.clone()
-    } else {
-        m.id.clone()
-    }
-}
-
-fn unmatched(kind: &str, id: &str, title: &str, sev: &str, note: &str) -> MatchRow {
+fn unmatched(kind: &str, id: &str, title: &str, note: &str) -> MatchRow {
     MatchRow {
         alert_kind: kind.into(),
         alert_id: id.into(),
         alert_title: title.into(),
-        alert_severity: sev.into(),
         match_kind: "unmatched".into(),
         host_name: String::new(),
         host_ip: String::new(),
@@ -537,7 +309,6 @@ struct AlertBits<'a> {
     kind: &'a str,
     id: &'a str,
     title: &'a str,
-    severity: &'a str,
     match_kind: &'a str,
 }
 
@@ -553,7 +324,6 @@ fn hit_row(
         alert_kind: alert.kind.into(),
         alert_id: alert.id.into(),
         alert_title: alert.title.into(),
-        alert_severity: alert.severity.into(),
         match_kind: alert.match_kind.into(),
         host_name: findings::display_name(h),
         host_ip: h.ip.clone(),
@@ -707,37 +477,5 @@ mod tests {
         assert_eq!(rows[0].match_kind, "cve");
         assert_eq!(rows[0].qid, "900001");
         assert_eq!(rows[0].host_ip, "192.0.2.10");
-    }
-
-    #[test]
-    fn msin_matches_ip_and_cve() {
-        let m = Msin {
-            id: "msin-synth-1".into(),
-            endpoint_hostname: "host01.example.test".into(),
-            endpoint_ip: "192.0.2.10".into(),
-            cves: vec!["CVE-2099-0001".into()],
-            exposure_name: "Synthetic".into(),
-            ..Msin::default()
-        };
-        let mut cve_qids = BTreeMap::new();
-        cve_qids.insert("CVE-2099-0001".into(), vec![900001]);
-        let mut kbmap = HashMap::new();
-        kbmap.insert(
-            "900001".into(),
-            Vuln {
-                qid: "900001".into(),
-                patchable: "1".into(),
-                cves: vec![kb::Cve {
-                    id: "CVE-2099-0001".into(),
-                    url: String::new(),
-                }],
-                ..Vuln::default()
-            },
-        );
-        let h = host();
-        let mut ip_hosts = HashMap::new();
-        ip_hosts.insert("192.0.2.10".into(), vec![h.clone()]);
-        let rows = match_msin(&m, &cve_qids, &[h], &ip_hosts, &kbmap);
-        assert_eq!(rows[0].match_kind, "host_and_cve");
     }
 }

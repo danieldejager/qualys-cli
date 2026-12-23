@@ -31,6 +31,7 @@ Stdout is empty. The schema is [error](schema/error.json).
 | `qualys auscert compare --json` | [auscert-compare](schema/auscert-compare.json) |
 | `qualys auscert sla --json` | [auscert-sla](schema/auscert-sla.json) |
 | `qualys auscert init-policy --json` | [auscert-init-policy](schema/auscert-init-policy.json) |
+| `qualys auscert configure --json` | [auscert-configure](schema/auscert-configure.json) |
 
 `--output FILE` writes that document to the file and leaves stdout empty. It implies `--json`.
 
@@ -87,10 +88,11 @@ Examples:
   # No picture and no colour. gui refuses this and names kb, hosts and findings
   qualys --plain hosts --qid 6600963
 
-  # Compare AusCert bulletins and MSINs with Qualys assets
+  # Compare AusCert bulletins with Qualys assets
   qualys auscert compare
   qualys auscert sla
   qualys auscert status
+  qualys auscert configure
 
   # Help for any command, either form
   qualys help hosts
@@ -438,14 +440,23 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 ### Examples
 
 Examples:
-  # Freshness of the das-hound database
+  # Show the bulletin store and fetch schedule
   qualys auscert status
 
-  # Compare bulletins and MSINs with Qualys assets
+  # Set the agent fetch interval (default 1 hour)
+  qualys auscert configure --interval 1h
+
+  # Compare stored bulletins with Qualys assets
   qualys auscert compare
 
   # Remediation SLA for matched Qualys detections
   qualys auscert sla
+
+  # Fetch the public RSS feed once
+  qualys auscert fetch
+
+  # Run the fetch agent in the foreground
+  qualys auscert agent
 
   # Write example SLA and outside-policy files for the analyst to edit
   qualys auscert init-policy
@@ -456,7 +467,7 @@ Examples:
 
 ## `qualys auscert status`
 
-Show das-hound database counts and freshness
+Show bulletin count and freshness
 
 Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
 
@@ -464,24 +475,24 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 
 | Flag | Meaning |
 | --- | --- |
-| `--database <FILE>` | das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir) |
-| `--no-fetch` | Do not invoke das-hound fetch. Fails if the data is not current |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+| `--no-fetch` | Do not fetch. Fails if the bulletin data is not current |
 
 ### Examples
 
 Examples:
-  # Show bulletin and MSIN counts and freshness
+  # Show bulletin count and freshness
   qualys auscert status
 
-  # A database outside the default das-hound data directory
-  qualys auscert status --database /tmp/das-hound.db
+  # A store outside the default auscert directory
+  qualys auscert status --database /tmp/bulletins.db
 
   # JSON freshness document
   qualys auscert status --json
 
-## `qualys auscert compare`
+## `qualys auscert configure`
 
-Compare AusCert bulletins and MSINs with Qualys assets
+Show or set the bulletin fetch schedule
 
 Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
 
@@ -489,26 +500,98 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 
 | Flag | Meaning |
 | --- | --- |
-| `--database <FILE>` | das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir) |
+| `--interval <INTERVAL>` | Fetch interval, for example 1h, 30m or 3600 (default 1h) |
+
+### Examples
+
+Examples:
+  # Show the current schedule (default 1 hour)
+  qualys auscert configure
+
+  # Fetch every hour
+  qualys auscert configure --interval 1h
+
+  # Fetch every 30 minutes
+  qualys auscert configure --interval 30m
+
+  # Settings as JSON
+  qualys auscert configure --json
+
+## `qualys auscert fetch`
+
+Download the public bulletin RSS feed once
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+
+### Examples
+
+Examples:
+  # Download the public bulletin RSS feed once
+  qualys auscert fetch
+
+  # Store the feed in a chosen database
+  qualys auscert fetch --database /tmp/bulletins.db
+
+## `qualys auscert agent`
+
+Fetch bulletins on the configured schedule
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+| `--once` | Fetch once and exit |
+
+### Examples
+
+Examples:
+  # Fetch now, then again on the configured interval
+  qualys auscert agent
+
+  # Fetch once and exit
+  qualys auscert agent --once
+
+  # Use a chosen database
+  qualys auscert agent --database /tmp/bulletins.db
+
+## `qualys auscert compare`
+
+Compare AusCert bulletins with Qualys assets
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
 | `--policy-dir <DIR>` | Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
-| `--source <all|bulletins|msins>` | Which alerts to compare: all (default), bulletins or msins |
 | `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated) |
 | `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
 | `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
 | `--as-of <DATE>` | Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339 |
 | `--export <csv|json>` | Write the table to a new file: csv or json |
-| `--no-fetch` | Do not invoke das-hound fetch. Fails if the data is not current |
+| `--no-fetch` | Do not fetch. Fails if the bulletin data is not current |
 | `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
 | `-v, --verbose` | Print each request URL and form parameters (never credentials) to stderr |
 
 ### Examples
 
 Examples:
-  # Compare both bulletins and MSINs with Qualys
+  # Compare stored bulletins with Qualys
   qualys auscert compare
 
-  # Bulletins only, limited to an asset tag
-  qualys auscert compare --source bulletins --tag SITE-A
+  # Limit Qualys hosts to an asset tag
+  qualys auscert compare --tag SITE-A
 
   # JSON, or write that JSON to a file
   qualys auscert compare --json
@@ -517,8 +600,8 @@ Examples:
   # Also write a CSV table (formula cells are guarded)
   qualys auscert compare --export csv
 
-  # Read a fixture database and do not invoke das-hound
-  qualys auscert compare --database /tmp/das-hound.db --no-fetch
+  # Read a fixture store and do not fetch
+  qualys auscert compare --database /tmp/bulletins.db --no-fetch
 
 ## `qualys auscert sla`
 
@@ -530,15 +613,14 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 
 | Flag | Meaning |
 | --- | --- |
-| `--database <FILE>` | das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir) |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
 | `--policy-dir <DIR>` | Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
-| `--source <all|bulletins|msins>` | Which alerts to compare: all (default), bulletins or msins |
 | `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated) |
 | `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
 | `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
 | `--as-of <DATE>` | Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339 |
 | `--export <csv|json>` | Write the table to a new file: csv or json |
-| `--no-fetch` | Do not invoke das-hound fetch. Fails if the data is not current |
+| `--no-fetch` | Do not fetch. Fails if the bulletin data is not current |
 | `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
 | `-v, --verbose` | Print each request URL and form parameters (never credentials) to stderr |
 

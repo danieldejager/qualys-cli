@@ -5,9 +5,6 @@
     "AuscertFreshDoc": {
       "additionalProperties": false,
       "properties": {
-        "bulletins_failed": {
-          "type": "boolean"
-        },
         "bulletins_stale": {
           "type": "boolean"
         },
@@ -20,57 +17,21 @@
         "fetched": {
           "type": "boolean"
         },
-        "heartbeat_unix": {
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "interval_seconds": {
           "format": "uint64",
           "minimum": 0.0,
           "type": "integer"
         },
-        "last_success_bulletins": {
+        "last_error": {
           "type": [
             "string",
             "null"
           ]
         },
-        "last_success_msins": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "msins_error": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "msins_failed": {
+        "last_fetch_failed": {
           "type": "boolean"
         },
-        "msins_skipped": {
-          "type": "boolean"
-        },
-        "msins_stale": {
-          "type": "boolean"
-        },
-        "service_pid": {
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "service_running": {
-          "type": "boolean"
-        },
-        "warning": {
+        "last_success_at": {
           "type": [
             "string",
             "null"
@@ -78,14 +39,10 @@
         }
       },
       "required": [
-        "bulletins_failed",
         "bulletins_stale",
         "fetched",
         "interval_seconds",
-        "msins_failed",
-        "msins_skipped",
-        "msins_stale",
-        "service_running"
+        "last_fetch_failed"
       ],
       "type": "object"
     }
@@ -103,18 +60,13 @@
     },
     "freshness": {
       "$ref": "#/definitions/AuscertFreshDoc"
-    },
-    "msins": {
-      "format": "int64",
-      "type": "integer"
     }
   },
   "required": [
     "bulletins",
     "command",
     "database",
-    "freshness",
-    "msins"
+    "freshness"
   ],
   "title": "AuscertStatusDoc",
   "type": "object"

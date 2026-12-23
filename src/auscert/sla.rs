@@ -71,14 +71,7 @@ pub fn evaluate(
     let elapsed = ((end - start).max(0)) / 86_400;
     let verdict = match (sla_days, sev) {
         (_, "1" | "2") => NO_SLA.to_string(),
-        (None, "5") if sla_class == NO_SLA => NO_SLA.to_string(),
-        (None, _) if sla_class == DAYS_UNSET || sla_class.starts_with("severity") => {
-            if matches!(sev, "3" | "4" | "5") {
-                DAYS_UNSET.to_string()
-            } else {
-                NO_SLA.to_string()
-            }
-        }
+        (None, _) if matches!(sev, "3" | "4" | "5") => DAYS_UNSET.to_string(),
         (Some(days), _) => {
             if elapsed <= i64::from(days) {
                 WITHIN.to_string()
@@ -115,14 +108,17 @@ fn class_and_days(
             None => (DAYS_UNSET.into(), None),
         },
         "5" if outside => match policy.severity_5_outside_policy_days {
-            Some(d) => ("severity 5 outside patching policy".into(), Some(d)),
+            Some(d) => ("severity 5 listed outside policy".into(), Some(d)),
             None => (DAYS_UNSET.into(), None),
         },
         "5" if patchable.trim() == "1" => match policy.severity_5_patchable_days {
             Some(d) => ("severity 5 patchable".into(), Some(d)),
             None => (DAYS_UNSET.into(), None),
         },
-        "5" => (NO_SLA.into(), None),
+        "5" => match policy.severity_5_outside_policy_days {
+            Some(d) => ("severity 5 not patchable".into(), Some(d)),
+            None => (DAYS_UNSET.into(), None),
+        },
         _ => (NO_SLA.into(), None),
     }
 }
@@ -230,7 +226,7 @@ mod tests {
             as_of,
             "2026-12-10T00:00:00Z",
         );
-        assert_eq!(outside.sla_class, "severity 5 outside patching policy");
+        assert_eq!(outside.sla_class, "severity 5 listed outside policy");
         assert_eq!(outside.sla_days, Some(14));
         let unpatchable = evaluate(
             &FindingClock {
@@ -246,7 +242,23 @@ mod tests {
             as_of,
             "2026-12-10T00:00:00Z",
         );
-        assert_eq!(unpatchable.verdict, NO_SLA);
+        assert_eq!(unpatchable.sla_class, "severity 5 not patchable");
+        assert_eq!(unpatchable.sla_days, Some(14));
+        let unset = evaluate(
+            &FindingClock {
+                severity: "5",
+                patchable: "0",
+                status: "Active",
+                first_found: "2026-12-01T00:00:00Z",
+                last_fixed: "",
+                qid: "900001",
+                cves: &[],
+            },
+            &Policy::default(),
+            as_of,
+            "2026-12-10T00:00:00Z",
+        );
+        assert_eq!(unset.verdict, DAYS_UNSET);
         let unset = evaluate(
             &FindingClock {
                 severity: "3",

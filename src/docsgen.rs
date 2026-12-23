@@ -82,7 +82,8 @@ fn render_reference() -> String {
         "| `qualys auscert compare --json` | [auscert-compare](schema/auscert-compare.json) |\n",
     );
     out.push_str("| `qualys auscert sla --json` | [auscert-sla](schema/auscert-sla.json) |\n");
-    out.push_str("| `qualys auscert init-policy --json` | [auscert-init-policy](schema/auscert-init-policy.json) |\n\n");
+    out.push_str("| `qualys auscert init-policy --json` | [auscert-init-policy](schema/auscert-init-policy.json) |\n");
+    out.push_str("| `qualys auscert configure --json` | [auscert-configure](schema/auscert-configure.json) |\n\n");
     out.push_str("`--output FILE` writes that document to the file and leaves stdout empty. It implies `--json`.\n\n");
     walk(&mut cmd, "qualys", &mut out);
     out

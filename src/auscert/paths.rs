@@ -1,76 +1,66 @@
-//! Paths for the das-hound database and the analyst AusCert policy files.
+//! Paths for the qualys-cli AusCert bulletin store and policy files.
 //!
-//! The database path follows das-hound: `DAS_HOUND_HOME` overrides the data
-//! directory, otherwise the platform default is used. `--database` wins over
-//! both. This module never creates or writes the das-hound database.
+//! The store lives in `auscert/` beside `config.toml`. On macOS that is
+//! `~/Library/Application Support/qualys-cli/auscert/bulletins.db`.
+//! `QUALYS_AUSCERT_HOME` overrides the auscert directory. `--database`
+//! overrides the SQLite file.
 
 use std::path::{Path, PathBuf};
 
-pub const HOME_ENV: &str = "DAS_HOUND_HOME";
-pub const DB_FILE: &str = "das-hound.db";
+pub const HOME_ENV: &str = "QUALYS_AUSCERT_HOME";
+pub const RSS_ENV: &str = "QUALYS_AUSCERT_RSS_URL";
+pub const DB_FILE: &str = "bulletins.db";
+pub const CONFIG_FILE: &str = "config.toml";
 pub const POLICY_DIR: &str = "auscert";
 pub const SLA_FILE: &str = "sla.toml";
 pub const OUTSIDE_FILE: &str = "outside-policy.toml";
+pub const DEFAULT_RSS_URL: &str = "https://portal.auscert.org.au/rss/bulletins/";
 
-/// Data directory used by das-hound.
-pub fn default_data_dir(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+/// AusCert directory: env override, else `auscert/` beside config.toml.
+pub fn auscert_dir(config_path: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
     if let Some(home) = env(HOME_ENV).filter(|v| !v.is_empty()) {
         return PathBuf::from(home);
     }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir(env)
-            .join("Library")
-            .join("Application Support")
-            .join("das-hound")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        env("LOCALAPPDATA")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_dir(env).join("AppData").join("Local"))
-            .join("das-hound")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        env("XDG_DATA_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_dir(env).join(".local").join("share"))
-            .join("das-hound")
-    }
+    config_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(POLICY_DIR)
 }
 
-pub fn default_database_path(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
-    default_data_dir(env).join(DB_FILE)
+pub fn default_database_path(config_path: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    auscert_dir(config_path, env).join(DB_FILE)
 }
 
-/// `--database` if given, else the das-hound default (honouring DAS_HOUND_HOME).
-pub fn resolve_database(flag: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+pub fn schedule_path(config_path: &Path, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    auscert_dir(config_path, env).join(CONFIG_FILE)
+}
+
+pub fn resolve_database(
+    flag: Option<&Path>,
+    config_path: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> PathBuf {
     match flag {
         Some(p) => p.to_path_buf(),
-        None => default_database_path(env),
+        None => default_database_path(config_path, env),
     }
 }
 
-/// Policy folder: `--policy-dir`, else `auscert/` beside `config.toml`.
-pub fn resolve_policy_dir(flag: Option<&Path>, config_path: &Path) -> PathBuf {
+pub fn resolve_policy_dir(
+    flag: Option<&Path>,
+    config_path: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> PathBuf {
     match flag {
         Some(p) => p.to_path_buf(),
-        None => config_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(POLICY_DIR),
+        None => auscert_dir(config_path, env),
     }
 }
 
-fn home_dir(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
-    env("HOME")
-        .or_else(|| env("USERPROFILE"))
+pub fn rss_url(env: &dyn Fn(&str) -> Option<String>) -> String {
+    env(RSS_ENV)
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(|| DEFAULT_RSS_URL.to_string())
 }
 
 #[cfg(test)]
@@ -80,16 +70,16 @@ mod tests {
     #[test]
     fn home_override_and_flag() {
         let env = |k: &str| match k {
-            "DAS_HOUND_HOME" => Some("/tmp/hound-home".into()),
-            "HOME" => Some("/home/analyst".into()),
+            "QUALYS_AUSCERT_HOME" => Some("/tmp/auscert-home".into()),
             _ => None,
         };
+        let cfg = Path::new("/tmp/qualys/config.toml");
         assert_eq!(
-            default_database_path(&env),
-            PathBuf::from("/tmp/hound-home/das-hound.db")
+            default_database_path(cfg, &env),
+            PathBuf::from("/tmp/auscert-home/bulletins.db")
         );
         assert_eq!(
-            resolve_database(Some(Path::new("/tmp/custom.db")), &env),
+            resolve_database(Some(Path::new("/tmp/custom.db")), cfg, &env),
             PathBuf::from("/tmp/custom.db")
         );
     }

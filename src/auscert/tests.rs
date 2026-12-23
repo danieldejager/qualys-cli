@@ -2,7 +2,6 @@
 
 use super::compare;
 use super::*;
-use crate::auscert::db::{write_fixture, Bulletin, FetchRun, FixtureSpec, Msin};
 use crate::config::{self, ConfigFile, ProfileFile};
 use crate::conntest::TestError;
 use crate::secrets::fake::MemStore;
@@ -10,7 +9,21 @@ use crate::trend;
 use std::path::PathBuf;
 
 const PW: &str = "Zebra-Quokka-7731-NotARealPassword";
-const BASE: &str = "https://unused.invalid";
+const BASE: &str = "https://qualysapi.example.test";
+
+const FEED: &str = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel>
+<item>
+  <title>ESB-2099.0001 Synthetic bulletin</title>
+  <link>https://example.invalid/bulletins/ESB-2099.0001/</link>
+  <guid>https://example.invalid/bulletins/ESB-2099.0001/</guid>
+  <pubDate>Mon, 01 Dec 2026 00:00:00 GMT</pubDate>
+  <description>Product: Example
+Publisher: Example
+CVE Names: CVE-2099-0001
+</description>
+</item>
+</channel></rss>"#;
 
 const CVE_KB: &str = r#"<?xml version="1.0" encoding="UTF-8" ?>
 <KNOWLEDGE_BASE_VULN_LIST_OUTPUT>
@@ -72,43 +85,6 @@ fn setup() -> (tempfile::TempDir, PathBuf, MemStore) {
     (dir, path, store)
 }
 
-fn fresh_spec(now: i64) -> FixtureSpec {
-    let stamp = format_unix(now);
-    FixtureSpec {
-        meta: vec![
-            ("schema_version".into(), "1".into()),
-            ("interval_seconds".into(), "3600".into()),
-            ("last_success_bulletins".into(), stamp.clone()),
-            ("last_success_msins".into(), stamp),
-            ("service_running".into(), "1".into()),
-            ("service_heartbeat_unix".into(), now.to_string()),
-            ("service_pid".into(), std::process::id().to_string()),
-        ],
-        bulletins: vec![Bulletin {
-            bulletin_id: "ESB-2099.0001".into(),
-            title: "Synthetic bulletin".into(),
-            cve_names: vec!["CVE-2099-0001".into()],
-            ..Bulletin::default()
-        }],
-        msins: vec![Msin {
-            id: "msin-synth-1".into(),
-            severity: "high".into(),
-            endpoint_hostname: "host01.example.test".into(),
-            endpoint_ip: "192.0.2.10".into(),
-            exposure_name: "Synthetic exposure".into(),
-            cves: vec!["CVE-2099-0001".into()],
-            ..Msin::default()
-        }],
-        fetches: vec![FetchRun {
-            source: "msins".into(),
-            success: true,
-            skipped: false,
-            error_summary: String::new(),
-            finished_at: format_unix(now),
-        }],
-    }
-}
-
 fn kb_fetch(
     _: &crate::config::Settings,
     _: &str,
@@ -136,59 +112,19 @@ fn det_fetch(
     Ok((200, DET.into()))
 }
 
-#[test]
-fn compare_matches_bulletin_and_msin() {
-    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
-    let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    write_fixture(&db, &fresh_spec(now)).unwrap();
-    fs_policy(dir.path());
-    let env = |_: &str| None;
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let fetch = |_p: &Path| -> Result<String, String> { panic!("must not fetch") };
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &det_fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: now,
-        fetch_once: Some(&fetch),
-    };
-    let args = CompareArgs {
-        common: Common {
-            database: Some(db),
-            policy_dir: Some(dir.path().join("auscert")),
-            no_fetch: false,
-            json: false,
-            ..Common::default()
-        },
-        source: Some("all".into()),
-        ..CompareArgs::default()
-    };
-    run_compare(&args, &mut ctx, false).unwrap();
-    let text = String::from_utf8(out).unwrap();
-    assert!(text.contains("ESB-2099.0001"), "{text}");
-    assert!(text.contains("msin-synth-1"), "{text}");
-    assert!(text.contains("900001"), "{text}");
-    assert!(text.contains("192.0.2.10"), "{text}");
-    assert!(
-        text.contains("host_and_cve") || text.contains("Match:"),
-        "{text}"
-    );
-    assert!(!text.contains(PW), "{text}");
+fn rss_ok(_: &str) -> Result<String, String> {
+    Ok(FEED.into())
+}
+
+fn rss_fail(_: &str) -> Result<String, String> {
+    Err("RSS download failed: HTTP 503".into())
 }
 
 #[test]
-fn sla_uses_policy_days_and_qualys_severity() {
+fn stale_store_fetches_once_then_status_succeeds() {
     let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
     let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    write_fixture(&db, &fresh_spec(now)).unwrap();
-    fs_policy(dir.path());
+    let db = dir.path().join("bulletins.db");
     let env = |_: &str| None;
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -201,138 +137,74 @@ fn sla_uses_policy_days_and_qualys_severity() {
         out: &mut out,
         err: &mut err,
         now_unix: now,
-        fetch_once: None,
-    };
-    let args = CompareArgs {
-        common: Common {
-            database: Some(db),
-            policy_dir: Some(dir.path().join("auscert")),
-            json: true,
-            ..Common::default()
-        },
-        as_of: Some("2026-12-23T12:00:00Z".into()),
-        ..CompareArgs::default()
-    };
-    run_compare(&args, &mut ctx, true).unwrap();
-    let text = String::from_utf8(out).unwrap();
-    let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
-    crate::jsonschema::check_named("auscert-sla", &v).unwrap();
-    assert_eq!(v["rows"][0]["qualys_severity"], "4");
-    assert_eq!(v["rows"][0]["sla_days"], 21);
-    assert_eq!(v["rows"][0]["verdict"], "breached");
-    assert!(!text.contains(PW));
-}
-
-#[test]
-fn stale_without_fetch_is_refused() {
-    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
-    let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    let mut spec = fresh_spec(now);
-    spec.meta
-        .retain(|(k, _)| k != "service_running" && k != "last_success_bulletins");
-    spec.meta.push(("service_running".into(), "0".into()));
-    spec.meta.push((
-        "last_success_bulletins".into(),
-        "2026-12-01T00:00:00Z".into(),
-    ));
-    write_fixture(&db, &spec).unwrap();
-    let env = |_: &str| None;
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &det_fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: now,
-        fetch_once: None,
-    };
-    let args = Common {
-        database: Some(db),
-        no_fetch: true,
-        ..Common::default()
-    };
-    let e = run_status(&args, &mut ctx).unwrap_err();
-    assert!(e.contains("not current"), "{e}");
-    assert!(e.contains("Stale data is not shown as current"), "{e}");
-}
-
-#[test]
-fn fetch_once_when_stale_then_reads() {
-    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
-    let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    let mut spec = fresh_spec(now);
-    spec.meta.retain(|(k, _)| k != "service_running");
-    spec.meta.push(("service_running".into(), "0".into()));
-    write_fixture(&db, &spec).unwrap();
-    let db2 = db.clone();
-    let fetch = move |p: &Path| -> Result<String, String> {
-        assert_eq!(p, db2.as_path());
-        // Simulate das-hound updating freshness without this CLI writing.
-        let conn = rusqlite::Connection::open(p).unwrap();
-        conn.execute(
-            "INSERT INTO meta(key, value) VALUES ('service_running', '0')
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO meta(key, value) VALUES ('last_success_bulletins', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [format_unix(now)],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO meta(key, value) VALUES ('last_success_msins', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [format_unix(now)],
-        )
-        .unwrap();
-        Ok("fetched".into())
-    };
-    let env = |_: &str| None;
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &det_fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: now,
-        fetch_once: Some(&fetch),
+        rss_fetch: Some(&rss_ok),
     };
     run_status(
+        &Common {
+            database: Some(db.clone()),
+            ..Common::default()
+        },
+        &mut ctx,
+    )
+    .unwrap();
+    let stdout = String::from_utf8(out).unwrap();
+    let stderr = String::from_utf8(err).unwrap();
+    assert!(stdout.contains("bulletins: 1"), "{stdout}");
+    assert!(stderr.contains("fetched once"), "{stderr}");
+    let opened = db::Store::open(&db).unwrap();
+    assert_eq!(opened.bulletin_count().unwrap(), 1);
+}
+
+#[test]
+fn second_fetch_keeps_old_bulletins() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("bulletins.db");
+    store_rss_for_test(&db, FEED, now).unwrap();
+    let later = FEED.replace("ESB-2099.0001", "ESB-2099.0002");
+    store_rss_for_test(&db, &later, now).unwrap();
+    let store = db::Store::open(&db).unwrap();
+    assert_eq!(store.bulletin_count().unwrap(), 2);
+}
+
+#[test]
+fn fetch_failure_reports_the_real_error_and_hides_stale_rows() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("bulletins.db");
+    store_rss_for_test(&db, FEED, now - 10_000).unwrap();
+    let env = |_: &str| None;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        rss_fetch: Some(&rss_fail),
+    };
+    let e = run_status(
         &Common {
             database: Some(db),
             ..Common::default()
         },
         &mut ctx,
     )
-    .unwrap();
-    let err_text = String::from_utf8(err).unwrap();
-    assert!(err_text.contains("fetched once"), "{err_text}");
-    let text = String::from_utf8(out).unwrap();
-    assert!(text.contains("fetched: true"), "{text}");
+    .unwrap_err();
+    assert!(e.contains("HTTP 503"), "{e}");
+    assert!(e.contains("Stale data is not shown as current"), "{e}");
+    assert!(out.is_empty());
 }
 
 #[test]
-fn fetch_failure_does_not_show_stale_rows() {
+fn no_fetch_refuses_stale_data() {
     let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
     let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    let mut spec = fresh_spec(now);
-    spec.meta.retain(|(k, _)| k != "service_running");
-    spec.meta.push(("service_running".into(), "0".into()));
-    write_fixture(&db, &spec).unwrap();
-    let fetch = |_p: &Path| -> Result<String, String> { Err("collector unavailable".into()) };
+    let db = dir.path().join("bulletins.db");
     let env = |_: &str| None;
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -345,12 +217,47 @@ fn fetch_failure_does_not_show_stale_rows() {
         out: &mut out,
         err: &mut err,
         now_unix: now,
-        fetch_once: Some(&fetch),
+        rss_fetch: Some(&rss_ok),
     };
-    let e = run_compare(
+    let e = run_status(
+        &Common {
+            database: Some(db),
+            no_fetch: true,
+            ..Common::default()
+        },
+        &mut ctx,
+    )
+    .unwrap_err();
+    assert!(e.contains("--no-fetch"), "{e}");
+    assert!(e.contains("Stale data is not shown as current"), "{e}");
+}
+
+#[test]
+fn compare_matches_bulletin_and_has_no_msin_text() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("bulletins.db");
+    store_rss_for_test(&db, FEED, now).unwrap();
+    fs_policy(dir.path());
+    let env = |_: &str| None;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        rss_fetch: Some(&rss_fail),
+    };
+    run_compare(
         &CompareArgs {
             common: Common {
                 database: Some(db),
+                policy_dir: Some(dir.path().join("auscert")),
                 ..Common::default()
             },
             ..CompareArgs::default()
@@ -358,10 +265,114 @@ fn fetch_failure_does_not_show_stale_rows() {
         &mut ctx,
         false,
     )
-    .unwrap_err();
-    assert!(e.contains("fetch failed"), "{e}");
-    assert!(e.contains("Stale data is not shown as current"), "{e}");
-    assert!(out.is_empty());
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("ESB-2099.0001"), "{text}");
+    assert!(text.contains("900001"), "{text}");
+    assert!(text.contains("192.0.2.10"), "{text}");
+    assert!(!text.to_ascii_lowercase().contains("msin"), "{text}");
+    assert!(!text.contains(PW), "{text}");
+}
+
+#[test]
+fn sla_json_matches_schema() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("bulletins.db");
+    store_rss_for_test(&db, FEED, now).unwrap();
+    fs_policy(dir.path());
+    let env = |_: &str| None;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        rss_fetch: Some(&rss_ok),
+    };
+    run_compare(
+        &CompareArgs {
+            common: Common {
+                database: Some(db),
+                policy_dir: Some(dir.path().join("auscert")),
+                json: true,
+                ..Common::default()
+            },
+            as_of: Some("2026-12-23T12:00:00Z".into()),
+            ..CompareArgs::default()
+        },
+        &mut ctx,
+        true,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    crate::jsonschema::check_named("auscert-sla", &v).unwrap();
+    assert_eq!(v["rows"][0]["sla_class"], "severity 4");
+    assert!(!text.contains("msin"));
+}
+
+#[test]
+fn configure_default_and_interval() {
+    let (dir, path, store) = setup();
+    let home = dir.path().join("auscert-home");
+    let home_s = home.to_string_lossy().into_owned();
+    let env = move |k: &str| {
+        if k == "QUALYS_AUSCERT_HOME" {
+            Some(home_s.clone())
+        } else {
+            None
+        }
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: 0,
+        rss_fetch: None,
+    };
+    run_configure(
+        &ConfigureArgs {
+            interval: None,
+            json: false,
+            output: None,
+        },
+        &mut ctx,
+    )
+    .unwrap();
+    run_configure(
+        &ConfigureArgs {
+            interval: Some("2h".into()),
+            json: false,
+            output: None,
+        },
+        &mut ctx,
+    )
+    .unwrap();
+    let bad = run_configure(
+        &ConfigureArgs {
+            interval: Some("10s".into()),
+            json: false,
+            output: None,
+        },
+        &mut ctx,
+    );
+    assert!(bad.is_err());
+    drop(ctx);
+    let shown = String::from_utf8(out).unwrap();
+    assert!(shown.contains("interval: 1h"), "{shown}");
+    assert!(shown.contains("interval: 2h"), "{shown}");
 }
 
 #[test]
@@ -370,7 +381,6 @@ fn csv_export_guards_formula_cells() {
         alert_kind: "bulletin".into(),
         alert_id: "ESB-2099.0001".into(),
         alert_title: "=CMD()".into(),
-        alert_severity: String::new(),
         match_kind: "unmatched".into(),
         host_name: String::new(),
         host_ip: String::new(),
@@ -396,49 +406,11 @@ fn csv_export_guards_formula_cells() {
 }
 
 #[test]
-fn init_policy_writes_examples_without_day_counts() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    let env = |_: &str| None;
-    let store = MemStore::default();
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let fetch = det_fetch;
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: 0,
-        fetch_once: None,
-    };
-    run_init(
-        &InitArgs {
-            policy_dir: Some(dir.path().join("auscert")),
-            force: false,
-            json: false,
-            output: None,
-        },
-        &mut ctx,
-    )
-    .unwrap();
-    let sla = std::fs::read_to_string(dir.path().join("auscert/sla.toml")).unwrap();
-    assert!(sla.contains("severity_5_patchable_days"));
-    assert!(!sla.lines().any(|l| {
-        let t = l.trim();
-        !t.starts_with('#') && t.contains('=')
-    }));
-}
-
-#[test]
 fn status_json_matches_schema() {
     let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
     let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    write_fixture(&db, &fresh_spec(now)).unwrap();
+    let db = dir.path().join("bulletins.db");
+    store_rss_for_test(&db, FEED, now).unwrap();
     let env = |_: &str| None;
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -451,7 +423,7 @@ fn status_json_matches_schema() {
         out: &mut out,
         err: &mut err,
         now_unix: now,
-        fetch_once: None,
+        rss_fetch: Some(&rss_fail),
     };
     run_status(
         &Common {
@@ -465,316 +437,6 @@ fn status_json_matches_schema() {
     let text = String::from_utf8(out).unwrap();
     let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
     crate::jsonschema::check_named("auscert-status", &v).unwrap();
-}
-
-fn write_fake_hound(dir: &std::path::Path, body: &str) -> PathBuf {
-    let path = dir.join("das-hound");
-    std::fs::write(&path, body).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    path
-}
-
-fn stale_service_spec(now: i64) -> FixtureSpec {
-    let mut spec = fresh_spec(now);
-    spec.meta.retain(|(k, _)| k != "service_running");
-    spec.meta.push(("service_running".into(), "0".into()));
-    spec
-}
-
-const PARTIAL_FETCH: &str = r#"#!/bin/sh
-db=""
-while [ $# -gt 0 ]; do
-  if [ "$1" = "--database" ]; then
-    db="$2"
-    shift 2
-  else
-    shift
-  fi
-done
-echo "2026-12-23T22:58:29.802030Z  INFO stored AusCert bulletins items=100" >&2
-echo "2026-12-23T22:58:29.900000Z  WARN MSIN fetch failed error=http error: MSIN API returned HTTP 403 for https://portal.auscert.org.au/api/msins/v1/search API-Key: super-secret-key" >&2
-echo "bulletins: success=true items=100"
-echo "msins: success=false skipped=false items=0"
-echo "one or more collection sources failed; see the fetch_runs table"
-sqlite3 "$db" "INSERT INTO meta(key, value) VALUES ('last_success_bulletins', '2026-12-23T12:00:00Z') ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
-sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'bulletins', 1, 0, NULL, 100);"
-sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'msins', 0, 0, 'http error: MSIN API returned HTTP 403 for https://portal.auscert.org.au/api/msins/v1/search API-Key: super-secret-key', 0);"
-exit 1
-"#;
-
-const BULLETIN_FAIL_FETCH: &str = r#"#!/bin/sh
-db=""
-while [ $# -gt 0 ]; do
-  if [ "$1" = "--database" ]; then
-    db="$2"
-    shift 2
-  else
-    shift
-  fi
-done
-echo "2026-12-23T22:58:29.802030Z  INFO stored AusCert bulletins items=0" >&2
-echo "2026-12-23T22:58:29.900000Z  WARN bulletin fetch failed error=http error: bulletin feed returned HTTP 503" >&2
-sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'bulletins', 0, 0, 'http error: bulletin feed returned HTTP 503', 0);"
-sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'msins', 0, 0, 'http error: MSIN API returned HTTP 403', 0);"
-exit 1
-"#;
-
-const SKIP_MSIN_FETCH: &str = r#"#!/bin/sh
-db=""
-while [ $# -gt 0 ]; do
-  if [ "$1" = "--database" ]; then
-    db="$2"
-    shift 2
-  else
-    shift
-  fi
-done
-echo "2026-12-23T22:58:29.802030Z  INFO stored AusCert bulletins items=100" >&2
-echo "MSIN fetch skipped because no AusCert API key is configured" >&2
-sqlite3 "$db" "INSERT INTO meta(key, value) VALUES ('last_success_bulletins', '2026-12-23T12:00:00Z') ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
-sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'bulletins', 1, 0, NULL, 100);"
-sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'msins', 1, 1, 'MSIN fetch skipped because no AusCert API key is configured', 0);"
-exit 0
-"#;
-
-#[test]
-fn partial_fetch_warns_and_shows_bulletin_status() {
-    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
-    let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    write_fixture(&db, &stale_service_spec(now)).unwrap();
-    let bin = write_fake_hound(dir.path(), PARTIAL_FETCH);
-    let bin_s = bin.to_string_lossy().into_owned();
-    let env = move |k: &str| {
-        if k == "DAS_HOUND_BIN" {
-            Some(bin_s.clone())
-        } else {
-            None
-        }
-    };
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &det_fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: now,
-        fetch_once: None,
-    };
-    run_status(
-        &Common {
-            database: Some(db),
-            ..Common::default()
-        },
-        &mut ctx,
-    )
-    .unwrap();
-    let stdout = String::from_utf8(out).unwrap();
-    let stderr = String::from_utf8(err).unwrap();
-    assert!(stdout.contains("bulletins:"), "{stdout}");
-    assert!(stdout.contains("HTTP 403"), "{stdout}");
-    assert!(stderr.contains("warning:"), "{stderr}");
-    assert!(stderr.contains("HTTP 403"), "{stderr}");
-    assert!(!stderr.contains("super-secret-key"), "{stderr}");
-    assert!(!stdout.contains("super-secret-key"), "{stdout}");
-    assert!(
-        !stderr.contains("das-hound fetch failed: 2026-12-23T22:58:29"),
-        "{stderr}"
-    );
-}
-
-#[test]
-fn partial_fetch_compare_does_not_claim_msin_coverage() {
-    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
-    let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    write_fixture(&db, &stale_service_spec(now)).unwrap();
-    fs_policy(dir.path());
-    let bin = write_fake_hound(dir.path(), PARTIAL_FETCH);
-    let bin_s = bin.to_string_lossy().into_owned();
-    let env = move |k: &str| {
-        if k == "DAS_HOUND_BIN" {
-            Some(bin_s.clone())
-        } else {
-            None
-        }
-    };
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &det_fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: now,
-        fetch_once: None,
-    };
-    run_compare(
-        &CompareArgs {
-            common: Common {
-                database: Some(db),
-                policy_dir: Some(dir.path().join("auscert")),
-                ..Common::default()
-            },
-            ..CompareArgs::default()
-        },
-        &mut ctx,
-        false,
-    )
-    .unwrap();
-    let stdout = String::from_utf8(out).unwrap();
-    let stderr = String::from_utf8(err).unwrap();
-    assert!(stdout.contains("ESB-2099.0001"), "{stdout}");
-    assert!(!stdout.contains("msin-synth-1"), "{stdout}");
-    assert!(stdout.contains("bulletins only"), "{stdout}");
-    assert!(stderr.contains("HTTP 403"), "{stderr}");
-    assert!(!stdout.contains("super-secret-key"), "{stdout}");
-}
-
-#[test]
-fn bulletin_fetch_failure_reports_the_real_error() {
-    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
-    let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    write_fixture(&db, &stale_service_spec(now)).unwrap();
-    let bin = write_fake_hound(dir.path(), BULLETIN_FAIL_FETCH);
-    let bin_s = bin.to_string_lossy().into_owned();
-    let env = move |k: &str| {
-        if k == "DAS_HOUND_BIN" {
-            Some(bin_s.clone())
-        } else {
-            None
-        }
-    };
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &det_fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: now,
-        fetch_once: None,
-    };
-    let e = run_status(
-        &Common {
-            database: Some(db),
-            ..Common::default()
-        },
-        &mut ctx,
-    )
-    .unwrap_err();
-    assert!(e.contains("HTTP 503") || e.contains("HTTP 403"), "{e}");
-    assert!(!e.contains("INFO stored AusCert bulletins"), "{e}");
-    assert!(e.contains("Stale data is not shown as current"), "{e}");
-    assert!(out.is_empty());
-}
-
-#[test]
-fn stale_bulletins_after_fetch_still_error() {
-    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
-    let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    let mut spec = stale_service_spec(now);
-    spec.meta.retain(|(k, _)| k != "last_success_bulletins");
-    spec.meta.push((
-        "last_success_bulletins".into(),
-        "2026-12-01T00:00:00Z".into(),
-    ));
-    write_fixture(&db, &spec).unwrap();
-    let script = r#"#!/bin/sh
-echo "2026-12-23T22:58:29.802030Z  INFO stored AusCert bulletins items=0" >&2
-exit 0
-"#;
-    let bin = write_fake_hound(dir.path(), script);
-    let bin_s = bin.to_string_lossy().into_owned();
-    let env = move |k: &str| {
-        if k == "DAS_HOUND_BIN" {
-            Some(bin_s.clone())
-        } else {
-            None
-        }
-    };
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &det_fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: now,
-        fetch_once: None,
-    };
-    let e = run_status(
-        &Common {
-            database: Some(db),
-            ..Common::default()
-        },
-        &mut ctx,
-    )
-    .unwrap_err();
-    assert!(e.contains("Stale data is not shown as current"), "{e}");
-    assert!(out.is_empty());
-}
-
-#[test]
-fn skipped_msin_fetch_is_reported() {
-    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
-    let (dir, path, store) = setup();
-    let db = dir.path().join("das-hound.db");
-    write_fixture(&db, &stale_service_spec(now)).unwrap();
-    let bin = write_fake_hound(dir.path(), SKIP_MSIN_FETCH);
-    let bin_s = bin.to_string_lossy().into_owned();
-    let env = move |k: &str| {
-        if k == "DAS_HOUND_BIN" {
-            Some(bin_s.clone())
-        } else {
-            None
-        }
-    };
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut ctx = AuscertCtx {
-        config_path: path,
-        env: &env,
-        store: &store,
-        det_fetch: &det_fetch,
-        kb_fetch: &kb_fetch,
-        out: &mut out,
-        err: &mut err,
-        now_unix: now,
-        fetch_once: None,
-    };
-    run_status(
-        &Common {
-            database: Some(db),
-            ..Common::default()
-        },
-        &mut ctx,
-    )
-    .unwrap();
-    let stdout = String::from_utf8(out).unwrap();
-    let stderr = String::from_utf8(err).unwrap();
-    let combined = format!("{stdout}{stderr}");
-    assert!(combined.contains("skipped"), "{combined}");
-    assert!(combined.contains("not collected"), "{combined}");
 }
 
 fn fs_policy(dir: &std::path::Path) {

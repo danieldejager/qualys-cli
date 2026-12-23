@@ -146,10 +146,11 @@ Examples:
   # No picture and no colour. gui refuses this and names kb, hosts and findings
   qualys --plain hosts --qid 6600963
 
-  # Compare AusCert bulletins and MSINs with Qualys assets
+  # Compare AusCert bulletins with Qualys assets
   qualys auscert compare
   qualys auscert sla
   qualys auscert status
+  qualys auscert configure
 
   # Help for any command, either form
   qualys help hosts
@@ -502,14 +503,23 @@ Examples:
 
 const AUSCERT_EXAMPLES: &str = "\
 Examples:
-  # Freshness of the das-hound database
+  # Show the bulletin store and fetch schedule
   qualys auscert status
 
-  # Compare bulletins and MSINs with Qualys assets
+  # Set the agent fetch interval (default 1 hour)
+  qualys auscert configure --interval 1h
+
+  # Compare stored bulletins with Qualys assets
   qualys auscert compare
 
   # Remediation SLA for matched Qualys detections
   qualys auscert sla
+
+  # Fetch the public RSS feed once
+  qualys auscert fetch
+
+  # Run the fetch agent in the foreground
+  qualys auscert agent
 
   # Write example SLA and outside-policy files for the analyst to edit
   qualys auscert init-policy
@@ -520,22 +530,22 @@ Examples:
 
 const AUSCERT_STATUS_EXAMPLES: &str = "\
 Examples:
-  # Show bulletin and MSIN counts and freshness
+  # Show bulletin count and freshness
   qualys auscert status
 
-  # A database outside the default das-hound data directory
-  qualys auscert status --database /tmp/das-hound.db
+  # A store outside the default auscert directory
+  qualys auscert status --database /tmp/bulletins.db
 
   # JSON freshness document
   qualys auscert status --json";
 
 const AUSCERT_COMPARE_EXAMPLES: &str = "\
 Examples:
-  # Compare both bulletins and MSINs with Qualys
+  # Compare stored bulletins with Qualys
   qualys auscert compare
 
-  # Bulletins only, limited to an asset tag
-  qualys auscert compare --source bulletins --tag SITE-A
+  # Limit Qualys hosts to an asset tag
+  qualys auscert compare --tag SITE-A
 
   # JSON, or write that JSON to a file
   qualys auscert compare --json
@@ -544,8 +554,41 @@ Examples:
   # Also write a CSV table (formula cells are guarded)
   qualys auscert compare --export csv
 
-  # Read a fixture database and do not invoke das-hound
-  qualys auscert compare --database /tmp/das-hound.db --no-fetch";
+  # Read a fixture store and do not fetch
+  qualys auscert compare --database /tmp/bulletins.db --no-fetch";
+
+const AUSCERT_CONFIGURE_EXAMPLES: &str = "\
+Examples:
+  # Show the current schedule (default 1 hour)
+  qualys auscert configure
+
+  # Fetch every hour
+  qualys auscert configure --interval 1h
+
+  # Fetch every 30 minutes
+  qualys auscert configure --interval 30m
+
+  # Settings as JSON
+  qualys auscert configure --json";
+
+const AUSCERT_FETCH_EXAMPLES: &str = "\
+Examples:
+  # Download the public bulletin RSS feed once
+  qualys auscert fetch
+
+  # Store the feed in a chosen database
+  qualys auscert fetch --database /tmp/bulletins.db";
+
+const AUSCERT_AGENT_EXAMPLES: &str = "\
+Examples:
+  # Fetch now, then again on the configured interval
+  qualys auscert agent
+
+  # Fetch once and exit
+  qualys auscert agent --once
+
+  # Use a chosen database
+  qualys auscert agent --database /tmp/bulletins.db";
 
 const AUSCERT_SLA_EXAMPLES: &str = "\
 Examples:
@@ -841,10 +884,19 @@ struct AuscertCmd {
 
 #[derive(Subcommand)]
 enum AuscertSub {
-    /// Show das-hound database counts and freshness
+    /// Show bulletin count and freshness
     #[command(after_long_help = AUSCERT_STATUS_EXAMPLES)]
     Status(AuscertStatusCmd),
-    /// Compare AusCert bulletins and MSINs with Qualys assets
+    /// Show or set the bulletin fetch schedule
+    #[command(after_long_help = AUSCERT_CONFIGURE_EXAMPLES)]
+    Configure(AuscertConfigureCmd),
+    /// Download the public bulletin RSS feed once
+    #[command(after_long_help = AUSCERT_FETCH_EXAMPLES)]
+    Fetch(AuscertFetchCmd),
+    /// Fetch bulletins on the configured schedule
+    #[command(after_long_help = AUSCERT_AGENT_EXAMPLES)]
+    Agent(AuscertAgentCmd),
+    /// Compare AusCert bulletins with Qualys assets
     #[command(after_long_help = AUSCERT_COMPARE_EXAMPLES)]
     Compare(AuscertCompareCmd),
     /// Report remediation SLA for matched Qualys detections
@@ -857,25 +909,46 @@ enum AuscertSub {
 
 #[derive(ClapArgs)]
 struct AuscertStatusCmd {
-    /// das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir)
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
     #[arg(long, value_name = "FILE")]
     database: Option<PathBuf>,
-    /// Do not invoke das-hound fetch. Fails if the data is not current
+    /// Do not fetch. Fails if the bulletin data is not current
     #[arg(long)]
     no_fetch: bool,
 }
 
 #[derive(ClapArgs)]
+struct AuscertConfigureCmd {
+    /// Fetch interval, for example 1h, 30m or 3600 (default 1h)
+    #[arg(long, value_name = "INTERVAL")]
+    interval: Option<String>,
+}
+
+#[derive(ClapArgs)]
+struct AuscertFetchCmd {
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+}
+
+#[derive(ClapArgs)]
+struct AuscertAgentCmd {
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+    /// Fetch once and exit
+    #[arg(long)]
+    once: bool,
+}
+
+#[derive(ClapArgs)]
 struct AuscertCompareCmd {
-    /// das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir)
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
     #[arg(long, value_name = "FILE")]
     database: Option<PathBuf>,
     /// Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml)
     #[arg(long, value_name = "DIR")]
     policy_dir: Option<PathBuf>,
-    /// Which alerts to compare: all (default), bulletins or msins
-    #[arg(long, value_name = "all|bulletins|msins")]
-    source: Option<String>,
     /// Asset tag name (repeatable, comma separated)
     #[arg(long, value_name = "NAME[,NAME...]")]
     tag: Vec<String>,
@@ -891,7 +964,7 @@ struct AuscertCompareCmd {
     /// Write the table to a new file: csv or json
     #[arg(long, value_name = "csv|json")]
     export: Option<String>,
-    /// Do not invoke das-hound fetch. Fails if the data is not current
+    /// Do not fetch. Fails if the bulletin data is not current
     #[arg(long)]
     no_fetch: bool,
     /// Profile name (default: QUALYS_PROFILE or "default")
@@ -1319,7 +1392,7 @@ fn run_auscert(a: AuscertCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
         out: &mut out,
         err: &mut err,
         now_unix: trend::now_unix(),
-        fetch_once: None,
+        rss_fetch: None,
     };
     let result = match a.command {
         AuscertSub::Status(s) => auscert::run_status(
@@ -1329,6 +1402,22 @@ fn run_auscert(a: AuscertCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
                 json,
                 output: output.clone(),
                 ..auscert::Common::default()
+            },
+            &mut ctx,
+        ),
+        AuscertSub::Configure(c) => auscert::run_configure(
+            &auscert::ConfigureArgs {
+                interval: c.interval,
+                json,
+                output: output.clone(),
+            },
+            &mut ctx,
+        ),
+        AuscertSub::Fetch(f) => auscert::run_fetch_cmd(f.database.as_deref(), &mut ctx),
+        AuscertSub::Agent(g) => auscert::run_agent(
+            &auscert::AgentArgs {
+                database: g.database,
+                once: g.once,
             },
             &mut ctx,
         ),
@@ -1366,7 +1455,6 @@ fn compare_args(c: AuscertCompareCmd, json: bool, output: Option<PathBuf>) -> au
             output,
             export: c.export,
         },
-        source: c.source,
         tags: c.tag,
         tag_match: c.tag_match,
         limit: c.limit,
@@ -1602,6 +1690,9 @@ mod tests {
             RUNBOOK_EXAMPLES,
             AUSCERT_EXAMPLES,
             AUSCERT_STATUS_EXAMPLES,
+            AUSCERT_CONFIGURE_EXAMPLES,
+            AUSCERT_FETCH_EXAMPLES,
+            AUSCERT_AGENT_EXAMPLES,
             AUSCERT_COMPARE_EXAMPLES,
             AUSCERT_SLA_EXAMPLES,
             AUSCERT_INIT_EXAMPLES,

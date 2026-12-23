@@ -70,7 +70,15 @@ fn every_subcommand_help_form() {
 
 #[test]
 fn auscert_subcommand_help_forms() {
-    for c in ["status", "compare", "sla", "init-policy"] {
+    for c in [
+        "status",
+        "configure",
+        "fetch",
+        "agent",
+        "compare",
+        "sla",
+        "init-policy",
+    ] {
         assert_full_help(&["auscert", c, "help"]);
         assert_full_help(&["auscert", c, "--help"]);
         assert_full_help(&["help", "auscert", c]);

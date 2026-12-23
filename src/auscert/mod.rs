@@ -1,24 +1,29 @@
-//! `qualys auscert`: read the das-hound database, compare AusCert alerts
-//! with Qualys assets, and report remediation SLA.
+//! `qualys auscert`: collect AusCert bulletins, compare them with Qualys
+//! assets, and report remediation SLA.
 //!
-//! das-hound owns scheduled fetching and the SQLite database. This command
-//! opens that database read-only. When the data is stale or the collector
-//! is not running, it asks the installed `das-hound fetch` to collect once.
+//! qualys-cli downloads the public bulletin RSS feed and keeps its own
+//! SQLite store. When status, compare or sla runs and the store is stale,
+//! the CLI fetches once. A failed fetch does not present stale data as
+//! current.
 
+mod agent;
 mod compare;
 mod db;
 mod fresh;
 mod paths;
 mod policy;
+mod rss;
+mod schedule;
 mod sla;
 
 use crate::hosts;
 use crate::jsonout;
-use crate::kb::{self};
+use crate::kb;
 use crate::trend;
 use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Default)]
 pub struct Common {
@@ -35,7 +40,6 @@ pub struct Common {
 #[derive(Debug, Clone, Default)]
 pub struct CompareArgs {
     pub common: Common,
-    pub source: Option<String>,
     pub tags: Vec<String>,
     pub tag_match: Option<String>,
     pub limit: Option<u32>,
@@ -50,6 +54,19 @@ pub struct InitArgs {
     pub output: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ConfigureArgs {
+    pub interval: Option<String>,
+    pub json: bool,
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AgentArgs {
+    pub database: Option<PathBuf>,
+    pub once: bool,
+}
+
 pub struct AuscertCtx<'a> {
     pub config_path: PathBuf,
     pub env: &'a dyn Fn(&str) -> Option<String>,
@@ -59,23 +76,12 @@ pub struct AuscertCtx<'a> {
     pub out: &'a mut dyn Write,
     pub err: &'a mut dyn Write,
     pub now_unix: i64,
-    /// Injected fetch for tests. None uses the installed das-hound binary.
-    pub fetch_once: Option<&'a FetchOnce>,
+    /// Injected RSS body for tests. None downloads the public feed.
+    pub rss_fetch: Option<&'a RssFetch>,
 }
 
-/// One-shot das-hound fetch used by tests and, when unset, the installed binary.
-pub type FetchOnce = dyn Fn(&Path) -> Result<String, String>;
-
-pub fn parse_source(s: Option<&str>) -> Result<String, String> {
-    match s.unwrap_or("all").trim().to_ascii_lowercase().as_str() {
-        "all" => Ok("all".into()),
-        "bulletins" => Ok("bulletins".into()),
-        "msins" => Ok("msins".into()),
-        other => Err(format!(
-            "invalid --source '{other}': use all, bulletins or msins"
-        )),
-    }
-}
+/// Downloads or supplies one RSS body. Tests inject a fixture.
+pub type RssFetch = dyn Fn(&str) -> Result<String, String>;
 
 pub fn parse_as_of(s: Option<&str>, now: i64) -> Result<(i64, String), String> {
     match s {
@@ -90,7 +96,6 @@ pub fn parse_as_of(s: Option<&str>, now: i64) -> Result<(i64, String), String> {
 }
 
 fn format_unix(t: i64) -> String {
-    // Reuse a stable UTC stamp without adding a date crate.
     let days = t.div_euclid(86_400);
     let secs = t.rem_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
@@ -115,29 +120,95 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+pub fn run_configure(args: &ConfigureArgs, ctx: &mut AuscertCtx) -> Result<(), String> {
+    let path = paths::schedule_path(&ctx.config_path, ctx.env);
+    let mut sched = schedule::load(&path)?;
+    if let Some(raw) = args.interval.as_deref() {
+        let seconds = schedule::parse_interval(raw)?;
+        sched.interval = schedule::format_interval(seconds);
+        schedule::save(&path, &sched)?;
+    }
+    let seconds = sched.interval_seconds()?;
+    let db = paths::default_database_path(&ctx.config_path, ctx.env);
+    if args.json {
+        let doc = ConfigureDoc {
+            command: "auscert configure".into(),
+            interval: sched.interval.clone(),
+            interval_seconds: seconds,
+            database: db.display().to_string(),
+            config_file: path.display().to_string(),
+            rss_url: paths::rss_url(ctx.env),
+        };
+        return jsonout::write_json_to(ctx.out, args.output.as_deref(), &doc, "");
+    }
+    writeln!(ctx.out, "interval: {}", sched.interval).map_err(werr)?;
+    writeln!(ctx.out, "interval_seconds: {seconds}").map_err(werr)?;
+    writeln!(ctx.out, "database: {}", db.display()).map_err(werr)?;
+    writeln!(ctx.out, "config: {}", path.display()).map_err(werr)?;
+    writeln!(ctx.out, "rss_url: {}", paths::rss_url(ctx.env)).map_err(werr)?;
+    Ok(())
+}
+
+pub fn run_fetch_cmd(database: Option<&Path>, ctx: &mut AuscertCtx) -> Result<(), String> {
+    let db_path = paths::resolve_database(database, &ctx.config_path, ctx.env);
+    let note = fetch_and_store(ctx, &db_path)?;
+    writeln!(ctx.out, "{note}").map_err(werr)?;
+    Ok(())
+}
+
+pub fn run_agent(args: &AgentArgs, ctx: &mut AuscertCtx) -> Result<(), String> {
+    let db_path = paths::resolve_database(args.database.as_deref(), &ctx.config_path, ctx.env);
+    let sched = schedule::load(&paths::schedule_path(&ctx.config_path, ctx.env))?;
+    let interval = sched.interval_seconds()?;
+    if args.once {
+        let note = fetch_and_store(ctx, &db_path)?;
+        writeln!(ctx.out, "{note}").map_err(werr)?;
+        return Ok(());
+    }
+    let rss_fetch = ctx.rss_fetch;
+    let env_rss = paths::rss_url(ctx.env);
+    let mut fetch = || {
+        let body_fetch = |url: &str| match rss_fetch {
+            Some(f) => f(url),
+            None => rss::fetch_rss(url),
+        };
+        store_rss(&db_path, &env_rss, &body_fetch, trend::now_unix())
+    };
+    let mut sleep = |d: Duration| std::thread::sleep(d);
+    let stop = || false;
+    let mut log = |s: &str| {
+        let _ = writeln!(std::io::stderr(), "{s}");
+    };
+    let mut hooks = agent::AgentHooks {
+        interval_secs: interval,
+        once: false,
+        fetch: &mut fetch,
+        sleep: &mut sleep,
+        stop: &stop,
+        log: &mut log,
+    };
+    agent::run_loop(&mut hooks)
+}
+
 pub fn run_status(args: &Common, ctx: &mut AuscertCtx) -> Result<(), String> {
-    let (db_path, report, db) = ensure_ready(args, ctx)?;
-    let bulletins = db.bulletin_count()?;
-    let msins = db.msin_count()?;
+    let (db_path, report, store) = ensure_ready(args, ctx)?;
+    let bulletins = store.bulletin_count()?;
     if args.json {
         let doc = StatusDoc {
             command: "auscert status".into(),
             database: db_path.display().to_string(),
             bulletins,
-            msins,
             freshness: FreshDoc::from(&report),
         };
         return jsonout::write_json_to(ctx.out, args.output.as_deref(), &doc, "");
     }
     writeln!(ctx.out, "database: {}", db_path.display()).map_err(werr)?;
     writeln!(ctx.out, "bulletins: {bulletins}").map_err(werr)?;
-    writeln!(ctx.out, "msins: {msins}").map_err(werr)?;
     write_freshness_text(ctx.out, &report)?;
     Ok(())
 }
 
 pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> Result<(), String> {
-    let source = parse_source(args.source.as_deref())?;
     if !args.tags.is_empty() {
         hosts::parse_tag_names(&args.tags)?;
         hosts::parse_tag_match(args.tag_match.as_deref())?;
@@ -159,20 +230,12 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
         hosts::parse_tag_names(&args.tags)?
     };
 
-    let (db_path, freshness, db) = ensure_ready(&args.common, ctx)?;
-    let bulletins = if source == "msins" {
-        Vec::new()
-    } else {
-        db.bulletins()?
-    };
-    let msins = if source == "bulletins" || !freshness.msins_collected() {
-        Vec::new()
-    } else {
-        db.msins()?
-    };
-    drop(db);
+    let (db_path, freshness, store) = ensure_ready(&args.common, ctx)?;
+    let bulletins = store.bulletins()?;
+    drop(store);
 
-    let policy_dir = paths::resolve_policy_dir(args.common.policy_dir.as_deref(), &ctx.config_path);
+    let policy_dir =
+        paths::resolve_policy_dir(args.common.policy_dir.as_deref(), &ctx.config_path, ctx.env);
     let policy = policy::load(&policy_dir)?;
 
     let (settings, username, password) = kb::credentials(
@@ -183,15 +246,13 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
     )?;
     crate::conntest::set_verbose(args.common.verbose);
 
-    let mut result = compare::run_compare(&compare::CompareJob {
+    let result = compare::run_compare(&compare::CompareJob {
         det_fetch: ctx.det_fetch,
         kb_fetch: ctx.kb_fetch,
         settings: &settings,
         username: &username,
         password: &password,
         bulletins: &bulletins,
-        msins: &msins,
-        source: &source,
         tags: &tags,
         tag_match: &tag_match,
         limit,
@@ -199,18 +260,6 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
         as_of_unix,
         as_of_text: &as_of_text,
     })?;
-    if source != "bulletins" {
-        if let Some(w) = freshness.warning.clone() {
-            if !result.notes.iter().any(|n| n == &w) {
-                result.notes.insert(0, w);
-            }
-        } else if !freshness.msins_collected() {
-            result.notes.insert(
-                0,
-                "MSINs were not collected. Compare and SLA cover bulletins only.".into(),
-            );
-        }
-    }
 
     let export_path = maybe_export(args.common.export.as_deref(), sla_only, &result)?;
 
@@ -219,7 +268,6 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
             let doc = sla_doc(
                 &db_path,
                 &freshness,
-                &source,
                 &as_of_text,
                 &policy,
                 &result,
@@ -227,13 +275,7 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
             );
             return jsonout::write_json_to(ctx.out, args.common.output.as_deref(), &doc, &password);
         }
-        let doc = compare_doc(
-            &db_path,
-            &freshness,
-            &source,
-            &result,
-            export_path.as_deref(),
-        );
+        let doc = compare_doc(&db_path, &freshness, &result, export_path.as_deref());
         return jsonout::write_json_to(ctx.out, args.common.output.as_deref(), &doc, &password);
     }
 
@@ -249,7 +291,7 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
 }
 
 pub fn run_init(args: &InitArgs, ctx: &mut AuscertCtx) -> Result<(), String> {
-    let dir = paths::resolve_policy_dir(args.policy_dir.as_deref(), &ctx.config_path);
+    let dir = paths::resolve_policy_dir(args.policy_dir.as_deref(), &ctx.config_path, ctx.env);
     let (sla, outside) = policy::write_examples(&dir, args.force)?;
     if args.json {
         let doc = InitDoc {
@@ -263,7 +305,7 @@ pub fn run_init(args: &InitArgs, ctx: &mut AuscertCtx) -> Result<(), String> {
     writeln!(ctx.out, "wrote {}", outside.display()).map_err(werr)?;
     writeln!(
         ctx.out,
-        "Edit sla.toml and set the day counts. List severity 5 QIDs or CVEs that sit outside the patching policy in outside-policy.toml."
+        "Edit sla.toml and set the day counts. List patchable severity 5 QIDs or CVEs that sit outside the patching policy in outside-policy.toml."
     )
     .map_err(werr)?;
     Ok(())
@@ -272,151 +314,107 @@ pub fn run_init(args: &InitArgs, ctx: &mut AuscertCtx) -> Result<(), String> {
 fn ensure_ready(
     args: &Common,
     ctx: &mut AuscertCtx,
-) -> Result<(PathBuf, fresh::FreshnessReport, db::Db), String> {
-    let db_path = paths::resolve_database(args.database.as_deref(), ctx.env);
-    let missing = !db_path.is_file();
-    let mut report = if missing {
-        None
-    } else {
-        let db = db::Db::open_readonly(&db_path)?;
-        Some(fresh::assess(&db, &db_path, ctx.now_unix)?)
-    };
-
-    let need = missing || report.as_ref().is_some_and(fresh::needs_fetch);
-    if need && !args.no_fetch {
-        let outcome = do_fetch(ctx, &db_path)?;
-        let fetch_note = Some(outcome.note.clone());
+) -> Result<(PathBuf, fresh::FreshnessReport, db::Store), String> {
+    let db_path = paths::resolve_database(args.database.as_deref(), &ctx.config_path, ctx.env);
+    let interval =
+        schedule::load(&paths::schedule_path(&ctx.config_path, ctx.env))?.interval_seconds()?;
+    let store = db::Store::open(&db_path)?;
+    let mut report = fresh::assess(&store, &db_path, interval, ctx.now_unix)?;
+    drop(store);
+    if fresh::needs_fetch(&report) {
+        if args.no_fetch {
+            return Err(
+                "bulletin data is not current and --no-fetch was set. Stale data is not shown as current."
+                    .into(),
+            );
+        }
+        let note = fetch_and_store(ctx, &db_path)
+            .map_err(|e| format!("{e}. Stale data is not shown as current."))?;
         if !args.json {
             writeln!(
                 ctx.err,
-                "das-hound data was stale or the collector was not running; fetched once. {}",
-                outcome.note
+                "bulletin data was stale or never fetched; fetched once. {note}"
             )
             .map_err(werr)?;
         }
-        if !db_path.is_file() {
-            return Err(format!(
-                "das-hound fetch finished but the database is still missing at {}",
-                db_path.display()
-            ));
-        }
-        let db = db::Db::open_readonly(&db_path)?;
-        let mut after = fresh::assess(&db, &db_path, ctx.now_unix)?;
+        let store = db::Store::open(&db_path)?;
+        let mut after = fresh::assess(&store, &db_path, interval, ctx.now_unix)?;
         after.fetched = true;
-        after.fetch_note = fetch_note;
-        if after.warning.is_none() {
-            after.warning = outcome.warning.clone();
-        }
-        if after.bulletins_failed || after.bulletins_stale {
+        after.fetch_note = Some(note);
+        if after.bulletins_stale {
             let detail = after
-                .bulletins_error
+                .last_error
                 .clone()
                 .unwrap_or_else(|| "bulletin data is still stale".into());
             return Err(format!(
-                "das-hound fetch ran but bulletins are not current ({detail}). Stale data is not shown as current."
+                "fetch ran but bulletins are not current ({detail}). Stale data is not shown as current."
             ));
         }
-        emit_warning(args, ctx, after.warning.as_deref())?;
-        return Ok((db_path, after, db));
+        return Ok((db_path, after, store));
     }
-
-    if missing {
-        return Err(stale_message(true, None, args.no_fetch));
-    }
-    let report = report.take().unwrap();
-    if report.bulletins_failed || report.bulletins_stale || !report.service_considered_running {
-        return Err(stale_message(false, Some(&report), args.no_fetch));
-    }
-    // Current bulletins can still be reported when only MSINs failed or were skipped.
-    emit_warning(args, ctx, report.warning.as_deref())?;
-    let db = db::Db::open_readonly(&db_path)?;
-    Ok((db_path, report, db))
+    report.fetched = false;
+    let store = db::Store::open(&db_path)?;
+    Ok((db_path, report, store))
 }
 
-fn emit_warning(args: &Common, ctx: &mut AuscertCtx, warning: Option<&str>) -> Result<(), String> {
-    let Some(text) = warning else {
-        return Ok(());
+fn fetch_and_store(ctx: &AuscertCtx, db_path: &Path) -> Result<String, String> {
+    let url = paths::rss_url(ctx.env);
+    let body_fetch = |u: &str| match ctx.rss_fetch {
+        Some(f) => f(u),
+        None => rss::fetch_rss(u),
     };
-    if !args.json {
-        writeln!(ctx.err, "warning: {text}").map_err(werr)?;
-    }
-    Ok(())
+    store_rss(db_path, &url, &body_fetch, ctx.now_unix)
 }
 
-fn do_fetch(ctx: &AuscertCtx, db_path: &Path) -> Result<fresh::FetchOutcome, String> {
-    if let Some(f) = ctx.fetch_once {
-        return match f(db_path) {
-            Ok(note) => Ok(fresh::FetchOutcome {
-                note: fresh::redact(&note),
-                warning: None,
-            }),
-            Err(e) => Err(format!(
-                "das-hound fetch failed: {}. Stale data is not shown as current.",
-                fresh::redact(&e)
-            )),
-        };
+fn store_rss(
+    db_path: &Path,
+    url: &str,
+    fetch: &dyn Fn(&str) -> Result<String, String>,
+    now_unix: i64,
+) -> Result<String, String> {
+    let started = format_unix(now_unix);
+    let store = db::Store::open(db_path)?;
+    let result = store_items(&store, url, fetch, &started);
+    let finished = format_unix(now_unix);
+    match result {
+        Ok(n) => {
+            store.record_fetch(&started, &finished, true, None, n)?;
+            Ok(format!("stored {n} bulletin(s) from the RSS feed"))
+        }
+        Err(e) => {
+            let _ = store.record_fetch(&started, &finished, false, Some(&e), 0);
+            Err(e)
+        }
     }
-    let bin = fresh::find_das_hound(ctx.env)?;
-    fresh::run_fetch(&bin, db_path).map_err(|e| format!("{e}. Stale data is not shown as current."))
 }
 
-fn stale_message(missing: bool, report: Option<&fresh::FreshnessReport>, no_fetch: bool) -> String {
-    if missing {
-        return "das-hound database is missing and --no-fetch was set".into();
+fn store_items(
+    store: &db::Store,
+    url: &str,
+    fetch: &dyn Fn(&str) -> Result<String, String>,
+    started: &str,
+) -> Result<i64, String> {
+    let body = fetch(url)?;
+    let items = rss::parse_rss(&body)?;
+    let mut n = 0i64;
+    for item in &items {
+        let bulletin = rss::item_to_bulletin(item)?;
+        store.upsert_bulletin(&bulletin, started)?;
+        n += 1;
     }
-    let r = report.unwrap();
-    let mut why = Vec::new();
-    if !r.service_considered_running {
-        why.push("collector is not running");
-    }
-    if r.bulletins_failed {
-        why.push("latest bulletin fetch failed");
-    } else if r.bulletins_stale {
-        why.push("bulletin fetch is older than the interval");
-    }
-    let skip = if no_fetch {
-        " and --no-fetch was set"
-    } else {
-        ""
-    };
-    format!(
-        "das-hound data is not current ({}){skip}. Stale data is not shown as current.",
-        why.join("; ")
-    )
+    Ok(n)
 }
 
 fn write_freshness_text(out: &mut dyn Write, r: &fresh::FreshnessReport) -> Result<(), String> {
     writeln!(out, "interval_seconds: {}", r.interval_seconds).map_err(werr)?;
     writeln!(
         out,
-        "last_success_bulletins: {}",
-        r.last_success_bulletins.as_deref().unwrap_or("never")
+        "last_success_at: {}",
+        r.last_success_at.as_deref().unwrap_or("never")
     )
     .map_err(werr)?;
-    writeln!(
-        out,
-        "last_success_msins: {}",
-        r.last_success_msins.as_deref().unwrap_or("never")
-    )
-    .map_err(werr)?;
-    writeln!(out, "service_running: {}", r.service_considered_running).map_err(werr)?;
+    writeln!(out, "stale: {}", r.bulletins_stale).map_err(werr)?;
     writeln!(out, "fetched: {}", r.fetched).map_err(werr)?;
-    if let Some(w) = &r.warning {
-        writeln!(out, "warning: {w}").map_err(werr)?;
-    } else if r.msins_skipped {
-        writeln!(
-            out,
-            "msins: last fetch was skipped (no AusCert API key, or MSINs not collected)"
-        )
-        .map_err(werr)?;
-    } else if r.msins_failed {
-        writeln!(
-            out,
-            "msins: last fetch failed: {}",
-            r.msins_error.as_deref().unwrap_or("unknown error")
-        )
-        .map_err(werr)?;
-    }
     Ok(())
 }
 
@@ -426,27 +424,18 @@ fn write_compare_text(
     result: &compare::CompareResult,
 ) -> Result<(), String> {
     writeln!(out, "database: {}", freshness.database).map_err(werr)?;
-    writeln!(
-        out,
-        "collector running: {}",
-        freshness.service_considered_running
-    )
-    .map_err(werr)?;
     for n in &result.notes {
         writeln!(out, "note: {n}").map_err(werr)?;
     }
     if result.rows.is_empty() {
-        writeln!(out, "No AusCert alerts in the database.").map_err(werr)?;
+        writeln!(out, "No AusCert bulletins in the store.").map_err(werr)?;
     }
     for (i, r) in result.rows.iter().enumerate() {
         if i > 0 {
             writeln!(out).map_err(werr)?;
         }
-        writeln!(out, "Alert:         {} {}", r.alert_kind, r.alert_id).map_err(werr)?;
+        writeln!(out, "Bulletin:      {}", r.alert_id).map_err(werr)?;
         writeln!(out, "Title:         {}", r.alert_title).map_err(werr)?;
-        if !r.alert_severity.is_empty() {
-            writeln!(out, "Alert severity: {}", r.alert_severity).map_err(werr)?;
-        }
         writeln!(out, "Match:         {}", r.match_kind).map_err(werr)?;
         if !r.host_ip.is_empty() || !r.host_name.is_empty() {
             writeln!(out, "Host:          {}", r.host_name).map_err(werr)?;
@@ -506,11 +495,7 @@ fn write_sla_text(
     )
     .map_err(werr)?;
     if result.sla_rows.is_empty() {
-        writeln!(
-            out,
-            "No matched Qualys detections to score. Host-only MSIN matches are listed by compare, not by sla."
-        )
-        .map_err(werr)?;
+        writeln!(out, "No matched Qualys detections to score.").map_err(werr)?;
     }
     for (i, r) in result.sla_rows.iter().enumerate() {
         if i > 0 {
@@ -543,7 +528,7 @@ fn write_sla_text(
             r.verdict
                 .elapsed_days
                 .map(|d| d.to_string())
-                .unwrap_or_else(|| "".into())
+                .unwrap_or_default()
         )
         .map_err(werr)?;
         writeln!(out, "SLA class:     {}", r.verdict.sla_class).map_err(werr)?;
@@ -597,14 +582,12 @@ fn compare_csv_or_json(format: &str, result: &compare::CompareResult) -> String 
         return serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into());
     }
     let mut out = String::from(
-        "ALERT_KIND,ALERT_ID,ALERT_TITLE,ALERT_SEVERITY,MATCH,HOST,IP,HOST_ID,QID,TITLE,QUALYS_SEVERITY,PATCHABLE,STATUS,CVES,FIRST_FOUND,LAST_FIXED,NOTE\r\n",
+        "BULLETIN,TITLE,MATCH,HOST,IP,HOST_ID,QID,FINDING,QUALYS_SEVERITY,PATCHABLE,STATUS,CVES,FIRST_FOUND,LAST_FIXED,NOTE\r\n",
     );
     for r in &result.rows {
         let cells = [
-            r.alert_kind.as_str(),
             r.alert_id.as_str(),
             r.alert_title.as_str(),
-            r.alert_severity.as_str(),
             r.match_kind.as_str(),
             r.host_name.as_str(),
             r.host_ip.as_str(),
@@ -691,45 +674,27 @@ fn werr(e: std::io::Error) -> String {
     format!("output error: {e}")
 }
 
-// JSON documents. Field names are the schema.
-
 #[derive(Serialize)]
 struct FreshDoc {
     interval_seconds: u64,
-    last_success_bulletins: Option<String>,
-    last_success_msins: Option<String>,
-    service_running: bool,
-    service_pid: Option<u32>,
-    heartbeat_unix: Option<i64>,
+    last_success_at: Option<String>,
     bulletins_stale: bool,
-    msins_stale: bool,
-    msins_skipped: bool,
-    msins_failed: bool,
-    msins_error: Option<String>,
-    bulletins_failed: bool,
+    last_fetch_failed: bool,
+    last_error: Option<String>,
     fetched: bool,
     fetch_note: Option<String>,
-    warning: Option<String>,
 }
 
 impl From<&fresh::FreshnessReport> for FreshDoc {
     fn from(r: &fresh::FreshnessReport) -> Self {
         Self {
             interval_seconds: r.interval_seconds,
-            last_success_bulletins: r.last_success_bulletins.clone(),
-            last_success_msins: r.last_success_msins.clone(),
-            service_running: r.service_considered_running,
-            service_pid: r.service_pid,
-            heartbeat_unix: r.heartbeat_unix,
+            last_success_at: r.last_success_at.clone(),
             bulletins_stale: r.bulletins_stale,
-            msins_stale: r.msins_stale,
-            msins_skipped: r.msins_skipped,
-            msins_failed: r.msins_failed,
-            msins_error: r.msins_error.clone(),
-            bulletins_failed: r.bulletins_failed,
+            last_fetch_failed: r.last_fetch_failed,
+            last_error: r.last_error.clone(),
             fetched: r.fetched,
             fetch_note: r.fetch_note.clone(),
-            warning: r.warning.clone(),
         }
     }
 }
@@ -739,8 +704,17 @@ struct StatusDoc {
     command: String,
     database: String,
     bulletins: i64,
-    msins: i64,
     freshness: FreshDoc,
+}
+
+#[derive(Serialize)]
+struct ConfigureDoc {
+    command: String,
+    interval: String,
+    interval_seconds: u64,
+    database: String,
+    config_file: String,
+    rss_url: String,
 }
 
 #[derive(Serialize)]
@@ -755,7 +729,6 @@ struct CompareRowDoc {
     alert_kind: String,
     alert_id: String,
     alert_title: String,
-    alert_severity: String,
     match_kind: String,
     host_name: String,
     host_ip: String,
@@ -777,7 +750,6 @@ impl From<&compare::MatchRow> for CompareRowDoc {
             alert_kind: r.alert_kind.clone(),
             alert_id: r.alert_id.clone(),
             alert_title: r.alert_title.clone(),
-            alert_severity: r.alert_severity.clone(),
             match_kind: r.match_kind.clone(),
             host_name: r.host_name.clone(),
             host_ip: r.host_ip.clone(),
@@ -799,7 +771,6 @@ impl From<&compare::MatchRow> for CompareRowDoc {
 struct CompareDoc {
     command: String,
     database: String,
-    source: String,
     freshness: FreshDoc,
     notes: Vec<String>,
     truncated: Option<String>,
@@ -810,14 +781,12 @@ struct CompareDoc {
 fn compare_doc(
     db: &Path,
     freshness: &fresh::FreshnessReport,
-    source: &str,
     result: &compare::CompareResult,
     export_path: Option<&Path>,
 ) -> CompareDoc {
     CompareDoc {
         command: "auscert compare".into(),
         database: db.display().to_string(),
-        source: source.into(),
         freshness: FreshDoc::from(freshness),
         notes: result.notes.clone(),
         truncated: result.truncated.clone(),
@@ -887,7 +856,6 @@ struct PolicyDoc {
 struct SlaDoc {
     command: String,
     database: String,
-    source: String,
     as_of: String,
     freshness: FreshDoc,
     policy: PolicyDoc,
@@ -900,7 +868,6 @@ struct SlaDoc {
 fn sla_doc(
     db: &Path,
     freshness: &fresh::FreshnessReport,
-    source: &str,
     as_of: &str,
     policy: &policy::Policy,
     result: &compare::CompareResult,
@@ -909,7 +876,6 @@ fn sla_doc(
     SlaDoc {
         command: "auscert sla".into(),
         database: db.display().to_string(),
-        source: source.into(),
         as_of: as_of.into(),
         freshness: FreshDoc::from(freshness),
         policy: PolicyDoc {
@@ -925,6 +891,13 @@ fn sla_doc(
         export_path: export_path.map(|p| p.display().to_string()),
         rows: result.sla_rows.iter().map(SlaRowDoc::from).collect(),
     }
+}
+
+/// Test helper: store one RSS body without going through the CLI.
+#[cfg(test)]
+pub fn store_rss_for_test(db_path: &Path, body: &str, now_unix: i64) -> Result<String, String> {
+    let fetch = |_url: &str| Ok(body.to_string());
+    store_rss(db_path, paths::DEFAULT_RSS_URL, &fetch, now_unix)
 }
 
 #[cfg(test)]

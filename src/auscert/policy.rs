@@ -18,9 +18,10 @@ pub const EXAMPLE_SLA: &str = "\
 ";
 
 pub const EXAMPLE_OUTSIDE: &str = "\
-# Severity 5 findings the analyst marks as outside the patching policy.
-# Outside the patching policy is not the same as Qualys PATCHABLE 0.
-# Match a finding when its QID is listed, or when any of its CVEs is listed.
+# Severity 5 findings that Qualys marks patchable, but that sit outside
+# the patching policy. Match a finding when its QID is listed, or when
+# any of its CVEs is listed. A severity 5 finding that is not patchable
+# uses severity_5_outside_policy_days even when it is not listed here.
 
 qids = []
 cves = []
