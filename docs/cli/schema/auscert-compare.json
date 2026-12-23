@@ -81,6 +81,9 @@
     "AuscertFreshDoc": {
       "additionalProperties": false,
       "properties": {
+        "bulletins_failed": {
+          "type": "boolean"
+        },
         "bulletins_stale": {
           "type": "boolean"
         },
@@ -117,6 +120,15 @@
             "null"
           ]
         },
+        "msins_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msins_failed": {
+          "type": "boolean"
+        },
         "msins_skipped": {
           "type": "boolean"
         },
@@ -133,12 +145,20 @@
         },
         "service_running": {
           "type": "boolean"
+        },
+        "warning": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
+        "bulletins_failed",
         "bulletins_stale",
         "fetched",
         "interval_seconds",
+        "msins_failed",
         "msins_skipped",
         "msins_stale",
         "service_running"

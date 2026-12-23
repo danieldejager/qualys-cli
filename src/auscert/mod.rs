@@ -165,7 +165,7 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
     } else {
         db.bulletins()?
     };
-    let msins = if source == "bulletins" {
+    let msins = if source == "bulletins" || !freshness.msins_collected() {
         Vec::new()
     } else {
         db.msins()?
@@ -183,7 +183,7 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
     )?;
     crate::conntest::set_verbose(args.common.verbose);
 
-    let result = compare::run_compare(&compare::CompareJob {
+    let mut result = compare::run_compare(&compare::CompareJob {
         det_fetch: ctx.det_fetch,
         kb_fetch: ctx.kb_fetch,
         settings: &settings,
@@ -199,6 +199,18 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
         as_of_unix,
         as_of_text: &as_of_text,
     })?;
+    if source != "bulletins" {
+        if let Some(w) = freshness.warning.clone() {
+            if !result.notes.iter().any(|n| n == &w) {
+                result.notes.insert(0, w);
+            }
+        } else if !freshness.msins_collected() {
+            result.notes.insert(
+                0,
+                "MSINs were not collected. Compare and SLA cover bulletins only.".into(),
+            );
+        }
+    }
 
     let export_path = maybe_export(args.common.export.as_deref(), sla_only, &result)?;
 
@@ -271,16 +283,14 @@ fn ensure_ready(
     };
 
     let need = missing || report.as_ref().is_some_and(fresh::needs_fetch);
-    if need {
-        if args.no_fetch {
-            return Err(stale_message(missing, report.as_ref(), true));
-        }
-        let note = do_fetch(ctx, &db_path)?;
-        let fetch_note = Some(note.clone());
+    if need && !args.no_fetch {
+        let outcome = do_fetch(ctx, &db_path)?;
+        let fetch_note = Some(outcome.note.clone());
         if !args.json {
             writeln!(
                 ctx.err,
-                "das-hound data was stale or the collector was not running; fetched once. {note}"
+                "das-hound data was stale or the collector was not running; fetched once. {}",
+                outcome.note
             )
             .map_err(werr)?;
         }
@@ -294,25 +304,57 @@ fn ensure_ready(
         let mut after = fresh::assess(&db, &db_path, ctx.now_unix)?;
         after.fetched = true;
         after.fetch_note = fetch_note;
-        if after.bulletins_stale || after.msins_stale {
+        if after.warning.is_none() {
+            after.warning = outcome.warning.clone();
+        }
+        if after.bulletins_failed || after.bulletins_stale {
+            let detail = after
+                .bulletins_error
+                .clone()
+                .unwrap_or_else(|| "bulletin data is still stale".into());
             return Err(format!(
-                "das-hound fetch ran but the data is still stale (bulletins stale: {}, MSINs stale: {}). Stale data is not shown as current.",
-                after.bulletins_stale, after.msins_stale
+                "das-hound fetch ran but bulletins are not current ({detail}). Stale data is not shown as current."
             ));
         }
+        emit_warning(args, ctx, after.warning.as_deref())?;
         return Ok((db_path, after, db));
     }
 
-    let db = db::Db::open_readonly(&db_path)?;
+    if missing {
+        return Err(stale_message(true, None, args.no_fetch));
+    }
     let report = report.take().unwrap();
+    if report.bulletins_failed || report.bulletins_stale || !report.service_considered_running {
+        return Err(stale_message(false, Some(&report), args.no_fetch));
+    }
+    // Current bulletins can still be reported when only MSINs failed or were skipped.
+    emit_warning(args, ctx, report.warning.as_deref())?;
+    let db = db::Db::open_readonly(&db_path)?;
     Ok((db_path, report, db))
 }
 
-fn do_fetch(ctx: &AuscertCtx, db_path: &Path) -> Result<String, String> {
+fn emit_warning(args: &Common, ctx: &mut AuscertCtx, warning: Option<&str>) -> Result<(), String> {
+    let Some(text) = warning else {
+        return Ok(());
+    };
+    if !args.json {
+        writeln!(ctx.err, "warning: {text}").map_err(werr)?;
+    }
+    Ok(())
+}
+
+fn do_fetch(ctx: &AuscertCtx, db_path: &Path) -> Result<fresh::FetchOutcome, String> {
     if let Some(f) = ctx.fetch_once {
-        return f(db_path).map_err(|e| {
-            format!("das-hound fetch failed: {e}. Stale data is not shown as current.")
-        });
+        return match f(db_path) {
+            Ok(note) => Ok(fresh::FetchOutcome {
+                note: fresh::redact(&note),
+                warning: None,
+            }),
+            Err(e) => Err(format!(
+                "das-hound fetch failed: {}. Stale data is not shown as current.",
+                fresh::redact(&e)
+            )),
+        };
     }
     let bin = fresh::find_das_hound(ctx.env)?;
     fresh::run_fetch(&bin, db_path).map_err(|e| format!("{e}. Stale data is not shown as current."))
@@ -327,11 +369,10 @@ fn stale_message(missing: bool, report: Option<&fresh::FreshnessReport>, no_fetc
     if !r.service_considered_running {
         why.push("collector is not running");
     }
-    if r.bulletins_stale {
+    if r.bulletins_failed {
+        why.push("latest bulletin fetch failed");
+    } else if r.bulletins_stale {
         why.push("bulletin fetch is older than the interval");
-    }
-    if r.msins_stale {
-        why.push("MSIN fetch is older than the interval");
     }
     let skip = if no_fetch {
         " and --no-fetch was set"
@@ -360,10 +401,19 @@ fn write_freshness_text(out: &mut dyn Write, r: &fresh::FreshnessReport) -> Resu
     .map_err(werr)?;
     writeln!(out, "service_running: {}", r.service_considered_running).map_err(werr)?;
     writeln!(out, "fetched: {}", r.fetched).map_err(werr)?;
-    if r.msins_skipped {
+    if let Some(w) = &r.warning {
+        writeln!(out, "warning: {w}").map_err(werr)?;
+    } else if r.msins_skipped {
         writeln!(
             out,
             "msins: last fetch was skipped (no AusCert API key, or MSINs not collected)"
+        )
+        .map_err(werr)?;
+    } else if r.msins_failed {
+        writeln!(
+            out,
+            "msins: last fetch failed: {}",
+            r.msins_error.as_deref().unwrap_or("unknown error")
         )
         .map_err(werr)?;
     }
@@ -654,8 +704,12 @@ struct FreshDoc {
     bulletins_stale: bool,
     msins_stale: bool,
     msins_skipped: bool,
+    msins_failed: bool,
+    msins_error: Option<String>,
+    bulletins_failed: bool,
     fetched: bool,
     fetch_note: Option<String>,
+    warning: Option<String>,
 }
 
 impl From<&fresh::FreshnessReport> for FreshDoc {
@@ -670,8 +724,12 @@ impl From<&fresh::FreshnessReport> for FreshDoc {
             bulletins_stale: r.bulletins_stale,
             msins_stale: r.msins_stale,
             msins_skipped: r.msins_skipped,
+            msins_failed: r.msins_failed,
+            msins_error: r.msins_error.clone(),
+            bulletins_failed: r.bulletins_failed,
             fetched: r.fetched,
             fetch_note: r.fetch_note.clone(),
+            warning: r.warning.clone(),
         }
     }
 }

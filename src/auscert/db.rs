@@ -7,6 +7,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use std::path::Path;
 
+pub const SOURCE_BULLETINS: &str = "bulletins";
 pub const SOURCE_MSINS: &str = "msins";
 
 #[derive(Debug, Clone, Default, PartialEq)]

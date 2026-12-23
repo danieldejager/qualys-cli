@@ -467,6 +467,316 @@ fn status_json_matches_schema() {
     crate::jsonschema::check_named("auscert-status", &v).unwrap();
 }
 
+fn write_fake_hound(dir: &std::path::Path, body: &str) -> PathBuf {
+    let path = dir.join("das-hound");
+    std::fs::write(&path, body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+fn stale_service_spec(now: i64) -> FixtureSpec {
+    let mut spec = fresh_spec(now);
+    spec.meta.retain(|(k, _)| k != "service_running");
+    spec.meta.push(("service_running".into(), "0".into()));
+    spec
+}
+
+const PARTIAL_FETCH: &str = r#"#!/bin/sh
+db=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--database" ]; then
+    db="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+echo "2026-12-23T22:58:29.802030Z  INFO stored AusCert bulletins items=100" >&2
+echo "2026-12-23T22:58:29.900000Z  WARN MSIN fetch failed error=http error: MSIN API returned HTTP 403 for https://portal.auscert.org.au/api/msins/v1/search API-Key: super-secret-key" >&2
+echo "bulletins: success=true items=100"
+echo "msins: success=false skipped=false items=0"
+echo "one or more collection sources failed; see the fetch_runs table"
+sqlite3 "$db" "INSERT INTO meta(key, value) VALUES ('last_success_bulletins', '2026-12-23T12:00:00Z') ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
+sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'bulletins', 1, 0, NULL, 100);"
+sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'msins', 0, 0, 'http error: MSIN API returned HTTP 403 for https://portal.auscert.org.au/api/msins/v1/search API-Key: super-secret-key', 0);"
+exit 1
+"#;
+
+const BULLETIN_FAIL_FETCH: &str = r#"#!/bin/sh
+db=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--database" ]; then
+    db="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+echo "2026-12-23T22:58:29.802030Z  INFO stored AusCert bulletins items=0" >&2
+echo "2026-12-23T22:58:29.900000Z  WARN bulletin fetch failed error=http error: bulletin feed returned HTTP 503" >&2
+sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'bulletins', 0, 0, 'http error: bulletin feed returned HTTP 503', 0);"
+sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'msins', 0, 0, 'http error: MSIN API returned HTTP 403', 0);"
+exit 1
+"#;
+
+const SKIP_MSIN_FETCH: &str = r#"#!/bin/sh
+db=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--database" ]; then
+    db="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+echo "2026-12-23T22:58:29.802030Z  INFO stored AusCert bulletins items=100" >&2
+echo "MSIN fetch skipped because no AusCert API key is configured" >&2
+sqlite3 "$db" "INSERT INTO meta(key, value) VALUES ('last_success_bulletins', '2026-12-23T12:00:00Z') ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
+sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'bulletins', 1, 0, NULL, 100);"
+sqlite3 "$db" "INSERT INTO fetch_runs (started_at, finished_at, source, success, skipped, error_summary, items_upserted) VALUES ('2026-12-23T12:00:00Z', '2026-12-23T12:00:00Z', 'msins', 1, 1, 'MSIN fetch skipped because no AusCert API key is configured', 0);"
+exit 0
+"#;
+
+#[test]
+fn partial_fetch_warns_and_shows_bulletin_status() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("das-hound.db");
+    write_fixture(&db, &stale_service_spec(now)).unwrap();
+    let bin = write_fake_hound(dir.path(), PARTIAL_FETCH);
+    let bin_s = bin.to_string_lossy().into_owned();
+    let env = move |k: &str| {
+        if k == "DAS_HOUND_BIN" {
+            Some(bin_s.clone())
+        } else {
+            None
+        }
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        fetch_once: None,
+    };
+    run_status(
+        &Common {
+            database: Some(db),
+            ..Common::default()
+        },
+        &mut ctx,
+    )
+    .unwrap();
+    let stdout = String::from_utf8(out).unwrap();
+    let stderr = String::from_utf8(err).unwrap();
+    assert!(stdout.contains("bulletins:"), "{stdout}");
+    assert!(stdout.contains("HTTP 403"), "{stdout}");
+    assert!(stderr.contains("warning:"), "{stderr}");
+    assert!(stderr.contains("HTTP 403"), "{stderr}");
+    assert!(!stderr.contains("super-secret-key"), "{stderr}");
+    assert!(!stdout.contains("super-secret-key"), "{stdout}");
+    assert!(
+        !stderr.contains("das-hound fetch failed: 2026-12-23T22:58:29"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn partial_fetch_compare_does_not_claim_msin_coverage() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("das-hound.db");
+    write_fixture(&db, &stale_service_spec(now)).unwrap();
+    fs_policy(dir.path());
+    let bin = write_fake_hound(dir.path(), PARTIAL_FETCH);
+    let bin_s = bin.to_string_lossy().into_owned();
+    let env = move |k: &str| {
+        if k == "DAS_HOUND_BIN" {
+            Some(bin_s.clone())
+        } else {
+            None
+        }
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        fetch_once: None,
+    };
+    run_compare(
+        &CompareArgs {
+            common: Common {
+                database: Some(db),
+                policy_dir: Some(dir.path().join("auscert")),
+                ..Common::default()
+            },
+            ..CompareArgs::default()
+        },
+        &mut ctx,
+        false,
+    )
+    .unwrap();
+    let stdout = String::from_utf8(out).unwrap();
+    let stderr = String::from_utf8(err).unwrap();
+    assert!(stdout.contains("ESB-2099.0001"), "{stdout}");
+    assert!(!stdout.contains("msin-synth-1"), "{stdout}");
+    assert!(stdout.contains("bulletins only"), "{stdout}");
+    assert!(stderr.contains("HTTP 403"), "{stderr}");
+    assert!(!stdout.contains("super-secret-key"), "{stdout}");
+}
+
+#[test]
+fn bulletin_fetch_failure_reports_the_real_error() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("das-hound.db");
+    write_fixture(&db, &stale_service_spec(now)).unwrap();
+    let bin = write_fake_hound(dir.path(), BULLETIN_FAIL_FETCH);
+    let bin_s = bin.to_string_lossy().into_owned();
+    let env = move |k: &str| {
+        if k == "DAS_HOUND_BIN" {
+            Some(bin_s.clone())
+        } else {
+            None
+        }
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        fetch_once: None,
+    };
+    let e = run_status(
+        &Common {
+            database: Some(db),
+            ..Common::default()
+        },
+        &mut ctx,
+    )
+    .unwrap_err();
+    assert!(e.contains("HTTP 503") || e.contains("HTTP 403"), "{e}");
+    assert!(!e.contains("INFO stored AusCert bulletins"), "{e}");
+    assert!(e.contains("Stale data is not shown as current"), "{e}");
+    assert!(out.is_empty());
+}
+
+#[test]
+fn stale_bulletins_after_fetch_still_error() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("das-hound.db");
+    let mut spec = stale_service_spec(now);
+    spec.meta.retain(|(k, _)| k != "last_success_bulletins");
+    spec.meta.push((
+        "last_success_bulletins".into(),
+        "2026-12-01T00:00:00Z".into(),
+    ));
+    write_fixture(&db, &spec).unwrap();
+    let script = r#"#!/bin/sh
+echo "2026-12-23T22:58:29.802030Z  INFO stored AusCert bulletins items=0" >&2
+exit 0
+"#;
+    let bin = write_fake_hound(dir.path(), script);
+    let bin_s = bin.to_string_lossy().into_owned();
+    let env = move |k: &str| {
+        if k == "DAS_HOUND_BIN" {
+            Some(bin_s.clone())
+        } else {
+            None
+        }
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        fetch_once: None,
+    };
+    let e = run_status(
+        &Common {
+            database: Some(db),
+            ..Common::default()
+        },
+        &mut ctx,
+    )
+    .unwrap_err();
+    assert!(e.contains("Stale data is not shown as current"), "{e}");
+    assert!(out.is_empty());
+}
+
+#[test]
+fn skipped_msin_fetch_is_reported() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("das-hound.db");
+    write_fixture(&db, &stale_service_spec(now)).unwrap();
+    let bin = write_fake_hound(dir.path(), SKIP_MSIN_FETCH);
+    let bin_s = bin.to_string_lossy().into_owned();
+    let env = move |k: &str| {
+        if k == "DAS_HOUND_BIN" {
+            Some(bin_s.clone())
+        } else {
+            None
+        }
+    };
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        fetch_once: None,
+    };
+    run_status(
+        &Common {
+            database: Some(db),
+            ..Common::default()
+        },
+        &mut ctx,
+    )
+    .unwrap();
+    let stdout = String::from_utf8(out).unwrap();
+    let stderr = String::from_utf8(err).unwrap();
+    let combined = format!("{stdout}{stderr}");
+    assert!(combined.contains("skipped"), "{combined}");
+    assert!(combined.contains("not collected"), "{combined}");
+}
+
 fn fs_policy(dir: &std::path::Path) {
     let p = dir.join("auscert");
     std::fs::create_dir_all(&p).unwrap();

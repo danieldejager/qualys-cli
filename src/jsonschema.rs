@@ -296,8 +296,12 @@ pub struct AuscertFreshDoc {
     pub bulletins_stale: bool,
     pub msins_stale: bool,
     pub msins_skipped: bool,
+    pub msins_failed: bool,
+    pub msins_error: Option<String>,
+    pub bulletins_failed: bool,
     pub fetched: bool,
     pub fetch_note: Option<String>,
+    pub warning: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]

@@ -30,8 +30,27 @@ pub struct FreshnessReport {
     pub bulletins_stale: bool,
     pub msins_stale: bool,
     pub msins_skipped: bool,
+    pub msins_failed: bool,
+    pub msins_error: Option<String>,
+    pub bulletins_failed: bool,
+    pub bulletins_error: Option<String>,
     pub fetched: bool,
     pub fetch_note: Option<String>,
+    pub warning: Option<String>,
+}
+
+impl FreshnessReport {
+    /// MSINs are usable for compare and SLA only when the latest MSIN fetch
+    /// succeeded and the stored success stamp is still inside the interval.
+    pub fn msins_collected(&self) -> bool {
+        !self.msins_skipped && !self.msins_failed && !self.msins_stale
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchOutcome {
+    pub note: String,
+    pub warning: Option<String>,
 }
 
 pub fn interval_of(f: &Freshness) -> u64 {
@@ -94,15 +113,34 @@ fn stamp_stale(stamp: Option<&str>, interval: u64, now: i64) -> bool {
 pub fn assess(db: &Db, path: &Path, now: i64) -> Result<FreshnessReport, String> {
     let f = db.freshness()?;
     let interval = interval_of(&f);
+    let latest_bulletin = db.latest_fetch(db::SOURCE_BULLETINS)?;
     let latest_msin = db.latest_fetch(db::SOURCE_MSINS)?;
+    let bulletins_failed = latest_bulletin
+        .as_ref()
+        .is_some_and(|r| !r.success && !r.skipped);
+    let bulletins_error = latest_bulletin
+        .as_ref()
+        .filter(|r| !r.success)
+        .map(|r| redact(&r.error_summary))
+        .filter(|s| !s.is_empty());
     let msins_skipped = latest_msin.as_ref().is_some_and(|r| r.skipped);
-    let bulletins_stale = stamp_stale(f.last_success_bulletins.as_deref(), interval, now);
+    let msins_failed = latest_msin
+        .as_ref()
+        .is_some_and(|r| !r.success && !r.skipped);
+    let msins_error = latest_msin
+        .as_ref()
+        .filter(|r| !r.success || r.skipped)
+        .map(|r| redact(&r.error_summary))
+        .filter(|s| !s.is_empty());
+    let bulletins_stale =
+        bulletins_failed || stamp_stale(f.last_success_bulletins.as_deref(), interval, now);
     let msins_stale = if msins_skipped {
         false
     } else {
-        stamp_stale(f.last_success_msins.as_deref(), interval, now)
+        msins_failed || stamp_stale(f.last_success_msins.as_deref(), interval, now)
     };
     let running = service_considered_running(&f, now);
+    let warning = msin_warning(msins_skipped, msins_failed, msins_error.as_deref());
     Ok(FreshnessReport {
         database: path.display().to_string(),
         interval_seconds: interval,
@@ -116,9 +154,30 @@ pub fn assess(db: &Db, path: &Path, now: i64) -> Result<FreshnessReport, String>
         bulletins_stale,
         msins_stale,
         msins_skipped,
+        msins_failed,
+        msins_error,
+        bulletins_failed,
+        bulletins_error,
         fetched: false,
         fetch_note: None,
+        warning,
     })
+}
+
+fn msin_warning(skipped: bool, failed: bool, error: Option<&str>) -> Option<String> {
+    if skipped {
+        let detail = error.unwrap_or("MSIN fetch was skipped");
+        return Some(format!(
+            "MSINs were not collected: {detail}. Compare and SLA cover bulletins only."
+        ));
+    }
+    if failed {
+        let detail = error.unwrap_or("MSIN fetch failed");
+        return Some(format!(
+            "MSINs were not collected: {detail}. Compare and SLA cover bulletins only."
+        ));
+    }
+    None
 }
 
 pub fn needs_fetch(r: &FreshnessReport) -> bool {
@@ -160,7 +219,11 @@ fn which(name: &str) -> Option<PathBuf> {
 }
 
 /// Run `das-hound fetch --database PATH`. Never logs secrets.
-pub fn run_fetch(bin: &Path, database: &Path) -> Result<String, String> {
+///
+/// das-hound exits 1 when any source failed, including the case where
+/// bulletins were stored and only MSINs failed. The database fetch_runs
+/// rows decide that split. Bulletin failure stays fatal.
+pub fn run_fetch(bin: &Path, database: &Path) -> Result<FetchOutcome, String> {
     let output = Command::new(bin)
         .arg("fetch")
         .arg("--database")
@@ -169,22 +232,158 @@ pub fn run_fetch(bin: &Path, database: &Path) -> Result<String, String> {
         .map_err(|e| format!("could not run {} fetch: {e}", bin.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let combined = format!("{stdout}{stderr}");
-    if !output.status.success() {
-        let summary = first_line(&combined);
-        return Err(format!("das-hound fetch failed: {summary}"));
-    }
-    Ok(first_line(&combined))
+    let combined = redact(&format!("{stdout}{stderr}"));
+    interpret_fetch(database, output.status.success(), &combined)
 }
 
-fn first_line(s: &str) -> String {
-    s.lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("no output")
-        .chars()
-        .take(240)
-        .collect()
+fn interpret_fetch(database: &Path, exit_ok: bool, log: &str) -> Result<FetchOutcome, String> {
+    let db = if database.is_file() {
+        Db::open_readonly(database).ok()
+    } else {
+        None
+    };
+    let bulletin = db
+        .as_ref()
+        .and_then(|d| d.latest_fetch(db::SOURCE_BULLETINS).ok().flatten());
+    let msin = db
+        .as_ref()
+        .and_then(|d| d.latest_fetch(db::SOURCE_MSINS).ok().flatten());
+
+    let bulletin_ok = bulletin.as_ref().is_some_and(|r| r.success && !r.skipped);
+    let msin_skipped = msin.as_ref().is_some_and(|r| r.skipped);
+    let msin_failed = msin.as_ref().is_some_and(|r| !r.success && !r.skipped);
+    let msin_ok = msin.as_ref().is_some_and(|r| r.success) || msin_skipped;
+
+    if bulletin_ok && (msin_ok || msin_failed || msin_skipped) {
+        let warning = if msin_failed || msin_skipped {
+            let detail = msin
+                .as_ref()
+                .map(|r| redact(&r.error_summary))
+                .filter(|s| !s.is_empty())
+                .or_else(|| warn_or_error_line(log))
+                .unwrap_or_else(|| "MSIN fetch did not succeed".into());
+            Some(format!(
+                "MSINs were not collected: {detail}. Compare and SLA cover bulletins only."
+            ))
+        } else {
+            None
+        };
+        let note = if exit_ok {
+            "bulletins collected".into()
+        } else {
+            "bulletins collected; das-hound exited non-zero because another source failed".into()
+        };
+        return Ok(FetchOutcome { note, warning });
+    }
+
+    let mut parts = Vec::new();
+    if let Some(run) = bulletin.as_ref().filter(|r| !r.success) {
+        let detail = redact(&run.error_summary);
+        if !detail.is_empty() {
+            parts.push(format!("bulletins: {detail}"));
+        }
+    }
+    if let Some(run) = msin.as_ref().filter(|r| !r.success && !r.skipped) {
+        let detail = redact(&run.error_summary);
+        if !detail.is_empty() {
+            parts.push(format!("msins: {detail}"));
+        }
+    }
+    if parts.is_empty() {
+        if let Some(line) = warn_or_error_line(log) {
+            parts.push(line);
+        } else if let Some(line) = summary_line(log) {
+            parts.push(line);
+        } else {
+            parts.push("no fetch_runs error was recorded".into());
+        }
+    }
+    Err(format!("das-hound fetch failed: {}", parts.join("; ")))
+}
+
+fn warn_or_error_line(log: &str) -> Option<String> {
+    log.lines().map(str::trim).find_map(|line| {
+        let upper = line.to_ascii_uppercase();
+        if upper.contains(" WARN ")
+            || upper.contains(" ERROR ")
+            || upper.starts_with("WARN ")
+            || upper.starts_with("ERROR ")
+            || line.contains("bulletins_error:")
+            || line.contains("msins_note:")
+        {
+            Some(clip(&redact(line)))
+        } else {
+            None
+        }
+    })
+}
+
+fn summary_line(log: &str) -> Option<String> {
+    log.lines().map(str::trim).find_map(|line| {
+        if line.starts_with("bulletins:") || line.starts_with("msins:") {
+            Some(clip(&redact(line)))
+        } else {
+            None
+        }
+    })
+}
+
+fn clip(s: &str) -> String {
+    s.chars().take(300).collect()
+}
+
+/// Redact values that look like API keys, tokens or auth header values.
+pub fn redact(input: &str) -> String {
+    let mut out = input.to_string();
+    for key in [
+        "API-Key",
+        "API_KEY",
+        "api-key",
+        "api_key",
+        "Authorization",
+        "authorization",
+        "Bearer",
+        "token",
+        "Token",
+        "password",
+        "Password",
+    ] {
+        out = redact_after(&out, key);
+    }
+    out
+}
+
+fn redact_after(input: &str, key: &str) -> String {
+    let mut out = String::new();
+    let mut rest = input;
+    let key_l = key.to_ascii_lowercase();
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(at) = lower.find(&key_l) else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..at]);
+        out.push_str(&rest[at..at + key.len()]);
+        let after = &rest[at + key.len()..];
+        let trimmed = after.trim_start_matches([' ', '\t', ':', '=', '"', '\'']);
+        let skipped = after.len() - trimmed.len();
+        out.push_str(&after[..skipped]);
+        let end = if key.eq_ignore_ascii_case("Authorization") {
+            trimmed.find(['\n', '\r']).unwrap_or(trimmed.len())
+        } else {
+            trimmed
+                .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == ';')
+                .unwrap_or(trimmed.len())
+        };
+        if end > 0 {
+            out.push_str("[redacted]");
+            rest = &trimmed[end..];
+        } else {
+            rest = trimmed;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -261,5 +460,17 @@ mod tests {
         assert!(!r.msins_stale);
         assert!(r.service_considered_running);
         assert!(!needs_fetch(&r));
+        assert!(!r.msins_collected());
+        assert!(r.warning.as_deref().unwrap_or("").contains("not collected"));
+    }
+
+    #[test]
+    fn redact_hides_key_and_authorization_values() {
+        let raw = "WARN MSIN fetch failed API-Key: super-secret-key Authorization: Bearer tok_abc";
+        let clean = redact(raw);
+        assert!(!clean.contains("super-secret-key"), "{clean}");
+        assert!(!clean.contains("tok_abc"), "{clean}");
+        assert!(clean.contains("[redacted]"), "{clean}");
+        assert!(clean.contains("MSIN fetch failed"), "{clean}");
     }
 }
