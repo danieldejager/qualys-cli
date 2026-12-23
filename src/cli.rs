@@ -1,6 +1,6 @@
 use crate::{
-    banner, config, configure, conntest, docsview, findings, gui, hosts, jsonout, kb, runbook,
-    secrets, trend, uninstall,
+    auscert, banner, config, configure, conntest, docsview, findings, gui, hosts, jsonout, kb,
+    runbook, secrets, trend, uninstall,
 };
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
@@ -52,6 +52,9 @@ enum Command {
     /// Build a patch remediation workbook (Excel) for a site or asset tags
     #[command(after_long_help = RUNBOOK_EXAMPLES)]
     Runbook(RunbookCmd),
+    /// Compare AusCert alerts with Qualys assets and report remediation SLA
+    #[command(after_long_help = AUSCERT_EXAMPLES)]
+    Auscert(AuscertCmd),
     /// Full-screen lookup by QID, CVE, IP, hostname or tag
     #[command(after_long_help = GUI_EXAMPLES)]
     Gui(GuiCmd),
@@ -142,6 +145,11 @@ Examples:
 
   # No picture and no colour. gui refuses this and names kb, hosts and findings
   qualys --plain hosts --qid 6600963
+
+  # Compare AusCert bulletins and MSINs with Qualys assets
+  qualys auscert compare
+  qualys auscert sla
+  qualys auscert status
 
   # Help for any command, either form
   qualys help hosts
@@ -492,6 +500,79 @@ Examples:
   # Print the path and do not launch a browser
   qualys swagger show --path-only";
 
+const AUSCERT_EXAMPLES: &str = "\
+Examples:
+  # Freshness of the das-hound database
+  qualys auscert status
+
+  # Compare bulletins and MSINs with Qualys assets
+  qualys auscert compare
+
+  # Remediation SLA for matched Qualys detections
+  qualys auscert sla
+
+  # Write example SLA and outside-policy files for the analyst to edit
+  qualys auscert init-policy
+
+  # Help for a subcommand
+  qualys auscert compare help
+  qualys help auscert sla";
+
+const AUSCERT_STATUS_EXAMPLES: &str = "\
+Examples:
+  # Show bulletin and MSIN counts and freshness
+  qualys auscert status
+
+  # A database outside the default das-hound data directory
+  qualys auscert status --database /tmp/das-hound.db
+
+  # JSON freshness document
+  qualys auscert status --json";
+
+const AUSCERT_COMPARE_EXAMPLES: &str = "\
+Examples:
+  # Compare both bulletins and MSINs with Qualys
+  qualys auscert compare
+
+  # Bulletins only, limited to an asset tag
+  qualys auscert compare --source bulletins --tag SITE-A
+
+  # JSON, or write that JSON to a file
+  qualys auscert compare --json
+  qualys auscert compare --output compare.json
+
+  # Also write a CSV table (formula cells are guarded)
+  qualys auscert compare --export csv
+
+  # Read a fixture database and do not invoke das-hound
+  qualys auscert compare --database /tmp/das-hound.db --no-fetch";
+
+const AUSCERT_SLA_EXAMPLES: &str = "\
+Examples:
+  # SLA for every matched Qualys detection
+  qualys auscert sla
+
+  # Measure open findings to a chosen as-of date
+  qualys auscert sla --as-of 2026-12-23
+
+  # JSON or CSV
+  qualys auscert sla --json
+  qualys auscert sla --export csv
+
+  # Policy files in a chosen folder
+  qualys auscert sla --policy-dir /tmp/auscert-policy";
+
+const AUSCERT_INIT_EXAMPLES: &str = "\
+Examples:
+  # Write sla.toml and outside-policy.toml beside config.toml
+  qualys auscert init-policy
+
+  # Replace existing example files
+  qualys auscert init-policy --force
+
+  # Paths as JSON
+  qualys auscert init-policy --json";
+
 const SWAGGER_SHOW_EXAMPLES: &str = "\
 Examples:
   # Open the Swagger page. Same files as qualys docs api
@@ -753,6 +834,85 @@ struct KbCmd {
 }
 
 #[derive(ClapArgs)]
+struct AuscertCmd {
+    #[command(subcommand)]
+    command: AuscertSub,
+}
+
+#[derive(Subcommand)]
+enum AuscertSub {
+    /// Show das-hound database counts and freshness
+    #[command(after_long_help = AUSCERT_STATUS_EXAMPLES)]
+    Status(AuscertStatusCmd),
+    /// Compare AusCert bulletins and MSINs with Qualys assets
+    #[command(after_long_help = AUSCERT_COMPARE_EXAMPLES)]
+    Compare(AuscertCompareCmd),
+    /// Report remediation SLA for matched Qualys detections
+    #[command(after_long_help = AUSCERT_SLA_EXAMPLES)]
+    Sla(AuscertCompareCmd),
+    /// Write example SLA and outside-policy files
+    #[command(name = "init-policy", after_long_help = AUSCERT_INIT_EXAMPLES)]
+    InitPolicy(AuscertInitCmd),
+}
+
+#[derive(ClapArgs)]
+struct AuscertStatusCmd {
+    /// das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+    /// Do not invoke das-hound fetch. Fails if the data is not current
+    #[arg(long)]
+    no_fetch: bool,
+}
+
+#[derive(ClapArgs)]
+struct AuscertCompareCmd {
+    /// das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+    /// Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml)
+    #[arg(long, value_name = "DIR")]
+    policy_dir: Option<PathBuf>,
+    /// Which alerts to compare: all (default), bulletins or msins
+    #[arg(long, value_name = "all|bulletins|msins")]
+    source: Option<String>,
+    /// Asset tag name (repeatable, comma separated)
+    #[arg(long, value_name = "NAME[,NAME...]")]
+    tag: Vec<String>,
+    /// How several --tag names match a host: any (default) or all
+    #[arg(long, value_name = "any|all")]
+    tag_match: Option<String>,
+    /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
+    #[arg(long)]
+    limit: Option<u32>,
+    /// Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339
+    #[arg(long, value_name = "DATE")]
+    as_of: Option<String>,
+    /// Write the table to a new file: csv or json
+    #[arg(long, value_name = "csv|json")]
+    export: Option<String>,
+    /// Do not invoke das-hound fetch. Fails if the data is not current
+    #[arg(long)]
+    no_fetch: bool,
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// Print each request URL and form parameters (never credentials) to stderr
+    #[arg(long, short = 'v')]
+    verbose: bool,
+}
+
+#[derive(ClapArgs)]
+struct AuscertInitCmd {
+    /// Folder for sla.toml and outside-policy.toml (default: auscert/ beside config.toml)
+    #[arg(long, value_name = "DIR")]
+    policy_dir: Option<PathBuf>,
+    /// Replace existing policy files
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(ClapArgs)]
 struct ConfigureCmd {
     /// Profile name (default: QUALYS_PROFILE or "default")
     #[arg(long)]
@@ -914,6 +1074,7 @@ pub fn main() -> ExitCode {
         Command::Hosts(h) => return run_hosts(h, json, output),
         Command::Findings(f) => return run_findings(f, json, output),
         Command::Runbook(r) => return run_runbook(r, json, output),
+        Command::Auscert(a) => return run_auscert(a, json, output),
         Command::Gui(g) => {
             // The picture is drawn inside the screen. gui checks the TTY.
             // --json, --plain, --no-banner and NO_COLOR still hide it, and
@@ -1131,6 +1292,85 @@ fn run_runbook(r: RunbookCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
             Some(m) => usage(json, m),
             None => fail(json, &e),
         },
+    }
+}
+
+fn run_auscert(a: AuscertCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => return fail(json, &e),
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let mut err = io::stderr();
+    let det = |s: &config::Settings, u: &str, p: &str, form: &[(&str, &str)]| {
+        conntest::post_form_to(&s.url, conntest::DETECTION_PATH, s, u, p, form)
+    };
+    let kb_fetch = |s: &config::Settings, u: &str, p: &str, form: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, form)
+    };
+    let mut ctx = auscert::AuscertCtx {
+        config_path,
+        env: &env,
+        store: &store,
+        det_fetch: &det,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: trend::now_unix(),
+        fetch_once: None,
+    };
+    let result = match a.command {
+        AuscertSub::Status(s) => auscert::run_status(
+            &auscert::Common {
+                database: s.database,
+                no_fetch: s.no_fetch,
+                json,
+                output: output.clone(),
+                ..auscert::Common::default()
+            },
+            &mut ctx,
+        ),
+        AuscertSub::Compare(c) => {
+            auscert::run_compare(&compare_args(c, json, output.clone()), &mut ctx, false)
+        }
+        AuscertSub::Sla(c) => {
+            auscert::run_compare(&compare_args(c, json, output.clone()), &mut ctx, true)
+        }
+        AuscertSub::InitPolicy(i) => auscert::run_init(
+            &auscert::InitArgs {
+                policy_dir: i.policy_dir,
+                force: i.force,
+                json,
+                output,
+            },
+            &mut ctx,
+        ),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(json, &e),
+    }
+}
+
+fn compare_args(c: AuscertCompareCmd, json: bool, output: Option<PathBuf>) -> auscert::CompareArgs {
+    auscert::CompareArgs {
+        common: auscert::Common {
+            database: c.database,
+            policy_dir: c.policy_dir,
+            no_fetch: c.no_fetch,
+            profile: c.profile,
+            verbose: c.verbose,
+            json,
+            output,
+            export: c.export,
+        },
+        source: c.source,
+        tags: c.tag,
+        tag_match: c.tag_match,
+        limit: c.limit,
+        as_of: c.as_of,
     }
 }
 
@@ -1360,6 +1600,11 @@ mod tests {
             HOSTS_EXAMPLES,
             FINDINGS_EXAMPLES,
             RUNBOOK_EXAMPLES,
+            AUSCERT_EXAMPLES,
+            AUSCERT_STATUS_EXAMPLES,
+            AUSCERT_COMPARE_EXAMPLES,
+            AUSCERT_SLA_EXAMPLES,
+            AUSCERT_INIT_EXAMPLES,
             GUI_EXAMPLES,
             UNINSTALL_EXAMPLES,
             LOGOUT_EXAMPLES,

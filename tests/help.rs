@@ -32,6 +32,7 @@ const SUBCOMMANDS: &[&str] = &[
     "hosts",
     "findings",
     "runbook",
+    "auscert",
     "gui",
     "uninstall",
     "logout",
@@ -64,6 +65,15 @@ fn every_subcommand_help_form() {
         assert_full_help(&[c, "help"]);
         assert_full_help(&[c, "--help"]);
         assert_full_help(&["help", c]);
+    }
+}
+
+#[test]
+fn auscert_subcommand_help_forms() {
+    for c in ["status", "compare", "sla", "init-policy"] {
+        assert_full_help(&["auscert", c, "help"]);
+        assert_full_help(&["auscert", c, "--help"]);
+        assert_full_help(&["help", "auscert", c]);
     }
 }
 

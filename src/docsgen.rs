@@ -74,7 +74,15 @@ fn render_reference() -> String {
         "| `qualys configure --show --json` | [configure-show](schema/configure-show.json) |\n",
     );
     out.push_str("| `qualys uninstall --json` and `qualys logout --json` | [uninstall](schema/uninstall.json) |\n");
-    out.push_str("| `qualys gui --json` | no success document; stderr is [error](schema/error.json) and the exit code is 2 |\n\n");
+    out.push_str("| `qualys gui --json` | no success document; stderr is [error](schema/error.json) and the exit code is 2 |\n");
+    out.push_str(
+        "| `qualys auscert status --json` | [auscert-status](schema/auscert-status.json) |\n",
+    );
+    out.push_str(
+        "| `qualys auscert compare --json` | [auscert-compare](schema/auscert-compare.json) |\n",
+    );
+    out.push_str("| `qualys auscert sla --json` | [auscert-sla](schema/auscert-sla.json) |\n");
+    out.push_str("| `qualys auscert init-policy --json` | [auscert-init-policy](schema/auscert-init-policy.json) |\n\n");
     out.push_str("`--output FILE` writes that document to the file and leaves stdout empty. It implies `--json`.\n\n");
     walk(&mut cmd, "qualys", &mut out);
     out

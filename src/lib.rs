@@ -1,5 +1,6 @@
 //! qualys library surface used by the binary and by `gen-docs`.
 
+mod auscert;
 mod banner;
 mod cli;
 mod config;

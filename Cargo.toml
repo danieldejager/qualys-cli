@@ -17,6 +17,7 @@ ratatui = { version = "=0.30.2", default-features = false, features = ["crosster
 regex = "=1.13.2"
 roxmltree = "0.21.2"
 rpassword = "7.5.4"
+rusqlite = { version = "=0.32.1", features = ["bundled"] }
 rust_xlsxwriter = { version = "=0.106.0", default-features = false }
 schemars = { version = "0.8", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }

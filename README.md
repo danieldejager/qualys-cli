@@ -19,6 +19,7 @@ All hosts, IPs, tags and sites in this file are invented examples (`host01.examp
 - [qualys hosts --status](#qualys-hosts---status-severity-trend)
 - [qualys findings](#qualys-findings-open-findings-for-a-host-or-tag)
 - [qualys runbook](#qualys-runbook-patch-remediation-workbook)
+- [qualys auscert](#qualys-auscert-auscert-alerts-and-sla)
 - [qualys gui](#qualys-gui-terminal-ui)
 - [qualys docs and qualys swagger](#qualys-docs-and-qualys-swagger)
 - [qualys uninstall and qualys logout](#qualys-uninstall-and-qualys-logout)
@@ -139,6 +140,7 @@ The password is stored only in the OS secret store, service `qualys-cli`, accoun
 | `qualys hosts` | List hosts with a detection for QIDs or CVEs, or a severity trend by status |
 | `qualys findings` | List open findings for a host or an asset tag |
 | `qualys runbook` | Build a patch remediation workbook (Excel) for a site or asset tags |
+| `qualys auscert` | Compare AusCert alerts from the das-hound database with Qualys assets and report remediation SLA |
 | `qualys gui` | Full-screen lookup by QID, CVE, IP, hostname or tag, plus the Runbook screen |
 | `qualys uninstall` | Remove stored credentials, config and cache from this computer |
 | `qualys logout` | Remove only the stored credentials (keeps config and cache) |
@@ -376,6 +378,74 @@ Fifteen checks run on the workbook model before it is saved: totals match across
 3. With `--scores` only: Host List (`/api/2.0/fo/asset/host/`) with `show_trurisk=1`, 500 host IDs per call.
 
 Requests are sequential. On HTTP 409 or 429 the client reads `X-RateLimit-ToWait-Sec`, waits (30 s when absent, at most 120 s) and retries once.
+
+## qualys auscert: AusCert alerts and SLA
+
+`qualys auscert` reads the local das-hound SQLite database, compares AusCert security bulletins and Member Security Incident Notifications (MSINs) with Qualys assets, and reports remediation SLA. das-hound owns scheduled fetching and the database. This command never writes or migrates that database.
+
+```
+qualys auscert status
+qualys auscert compare
+qualys auscert sla
+qualys auscert init-policy
+```
+
+| Subcommand | What it does |
+| --- | --- |
+| `status` | Bulletin and MSIN counts, last successful fetches, and whether the collector looks alive |
+| `compare` | Match both bulletins and MSINs to Qualys hosts and detections |
+| `sla` | Remediation SLA for each matched Qualys detection on each asset |
+| `init-policy` | Write example `sla.toml` and `outside-policy.toml` for the analyst to edit |
+
+The database defaults to `<data dir>/das-hound.db`. The data dir is `~/Library/Application Support/das-hound` on macOS, `$XDG_DATA_HOME/das-hound` or `~/.local/share/das-hound` on Linux, and `%LOCALAPPDATA%\das-hound` on Windows. `DAS_HOUND_HOME` overrides the data dir. `--database` overrides the file path.
+
+### Freshness
+
+When `status`, `compare` or `sla` runs, the CLI reads freshness from the database: `interval_seconds`, `last_success_bulletins`, `last_success_msins`, `service_running`, `service_pid` and `service_heartbeat_unix`. The collector is treated as running only when `service_running` is 1, the heartbeat is no more than 90 seconds old, and the recorded PID still exists.
+
+If the last successful bulletin fetch is older than the interval, MSINs should have been collected and are stale, the collector is not running, or the database is missing, the CLI runs `das-hound fetch --database <path>` once and says so on stderr. `DAS_HOUND_BIN` can name the binary; otherwise `das-hound` is taken from PATH. A skipped MSIN fetch (no AusCert API key) does not by itself force another fetch. If the fetch fails, the command exits 1 and does not print comparison or SLA rows from the stale database. `--no-fetch` skips that call and fails when the data is not current. The AusCert API key and Qualys credentials are never printed.
+
+### Matching
+
+Bulletins have CVE names and no host. Each CVE is resolved to QIDs with the Knowledge Base (`cve=`), then Host List Detection is called for those QIDs with status New, Active, Re-Opened and Fixed. A bulletin matches a Qualys detection when the detection QID is one of those QIDs and the Knowledge Base CVEs overlap the bulletin CVEs.
+
+MSINs have an endpoint hostname and IP, and may list CVEs. An IP is sent as `ips` or `ipv6` on Host List Detection. A hostname is matched locally against DNS, FQDN, short hostname and NetBIOS, the same way `qualys findings --host` does. When the MSIN lists CVEs, a match also needs a detection on that host whose Knowledge Base CVEs overlap. An MSIN with no CVE is a host match only. Qualys severity is taken from the detection, or from the Knowledge Base when the detection has none. MSIN severity is shown separately and is not used as the Qualys severity. The Qualys PATCHABLE flag is shown separately from severity.
+
+`--source all|bulletins|msins` chooses the alert set. `--tag` uses the same Host List Detection tag filter as `qualys hosts --tag`.
+
+### SLA
+
+The clock starts at Qualys `FIRST_FOUND_DATETIME` for that QID on that asset. When the detection is Fixed, the clock ends at `LAST_FIXED_DATETIME`. Open findings are measured to now, or to `--as-of`. Elapsed whole days less than or equal to the SLA days are `within SLA`; more days are `breached`.
+
+SLA days are not built in. Run `qualys auscert init-policy` and set:
+
+| Key | Used for |
+| --- | --- |
+| `severity_5_outside_policy_days` | Severity 5 findings the analyst marked as outside the patching policy |
+| `severity_5_patchable_days` | Severity 5 findings with Qualys PATCHABLE 1 that are not on the outside-policy list |
+| `severity_4_days` | Severity 4 |
+| `severity_3_days` | Severity 3 |
+
+Severity 1 and 2 are shown as `No SLA set`. A severity 5 finding that is not PATCHABLE 1 and is not on the outside-policy list is also `No SLA set`. If a needed day count is missing, the verdict is `SLA days not configured`.
+
+Outside the patching policy is not the same as Qualys PATCHABLE 0. The analyst lists QIDs and CVEs in `outside-policy.toml`. A finding is outside the policy when its QID is listed or any of its CVEs is listed. The outside-policy class applies to severity 5 only.
+
+Policy files live in `auscert/` beside `config.toml`, or in `--policy-dir`.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | das-hound SQLite path |
+| `--policy-dir <DIR>` | Folder with `sla.toml` and `outside-policy.toml` |
+| `--source <all\|bulletins\|msins>` | Alert set for `compare` and `sla` |
+| `--tag` / `--tag-match` | Limit Qualys hosts by asset tag |
+| `--as-of <DATE>` | Clock end for open findings |
+| `--export <csv\|json>` | Write a new table file (never overwrites; CSV formula guard applied) |
+| `--no-fetch` | Do not invoke das-hound; fail if the data is not current |
+| `--profile`, `-v/--verbose` | As on `hosts` |
+
+`--json` and `-o` work as on other commands.
 
 ## qualys gui: terminal UI
 

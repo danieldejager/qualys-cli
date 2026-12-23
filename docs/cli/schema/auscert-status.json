@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "AuscertFreshDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "bulletins_stale": {
+          "type": "boolean"
+        },
+        "fetch_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fetched": {
+          "type": "boolean"
+        },
+        "heartbeat_unix": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "interval_seconds": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "last_success_bulletins": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_success_msins": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msins_skipped": {
+          "type": "boolean"
+        },
+        "msins_stale": {
+          "type": "boolean"
+        },
+        "service_pid": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "service_running": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bulletins_stale",
+        "fetched",
+        "interval_seconds",
+        "msins_skipped",
+        "msins_stale",
+        "service_running"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "bulletins": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "command": {
+      "type": "string"
+    },
+    "database": {
+      "type": "string"
+    },
+    "freshness": {
+      "$ref": "#/definitions/AuscertFreshDoc"
+    },
+    "msins": {
+      "format": "int64",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "bulletins",
+    "command",
+    "database",
+    "freshness",
+    "msins"
+  ],
+  "title": "AuscertStatusDoc",
+  "type": "object"
+}

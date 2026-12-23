@@ -27,6 +27,10 @@ Stdout is empty. The schema is [error](schema/error.json).
 | `qualys configure --show --json` | [configure-show](schema/configure-show.json) |
 | `qualys uninstall --json` and `qualys logout --json` | [uninstall](schema/uninstall.json) |
 | `qualys gui --json` | no success document; stderr is [error](schema/error.json) and the exit code is 2 |
+| `qualys auscert status --json` | [auscert-status](schema/auscert-status.json) |
+| `qualys auscert compare --json` | [auscert-compare](schema/auscert-compare.json) |
+| `qualys auscert sla --json` | [auscert-sla](schema/auscert-sla.json) |
+| `qualys auscert init-policy --json` | [auscert-init-policy](schema/auscert-init-policy.json) |
 
 `--output FILE` writes that document to the file and leaves stdout empty. It implies `--json`.
 
@@ -82,6 +86,11 @@ Examples:
 
   # No picture and no colour. gui refuses this and names kb, hosts and findings
   qualys --plain hosts --qid 6600963
+
+  # Compare AusCert bulletins and MSINs with Qualys assets
+  qualys auscert compare
+  qualys auscert sla
+  qualys auscert status
 
   # Help for any command, either form
   qualys help hosts
@@ -419,6 +428,160 @@ Examples:
 
   # Summary as one JSON document, workbook path included
   qualys runbook --site SITE-A --json
+
+## `qualys auscert`
+
+Compare AusCert alerts with Qualys assets and report remediation SLA
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Examples
+
+Examples:
+  # Freshness of the das-hound database
+  qualys auscert status
+
+  # Compare bulletins and MSINs with Qualys assets
+  qualys auscert compare
+
+  # Remediation SLA for matched Qualys detections
+  qualys auscert sla
+
+  # Write example SLA and outside-policy files for the analyst to edit
+  qualys auscert init-policy
+
+  # Help for a subcommand
+  qualys auscert compare help
+  qualys help auscert sla
+
+## `qualys auscert status`
+
+Show das-hound database counts and freshness
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir) |
+| `--no-fetch` | Do not invoke das-hound fetch. Fails if the data is not current |
+
+### Examples
+
+Examples:
+  # Show bulletin and MSIN counts and freshness
+  qualys auscert status
+
+  # A database outside the default das-hound data directory
+  qualys auscert status --database /tmp/das-hound.db
+
+  # JSON freshness document
+  qualys auscert status --json
+
+## `qualys auscert compare`
+
+Compare AusCert bulletins and MSINs with Qualys assets
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir) |
+| `--policy-dir <DIR>` | Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
+| `--source <all|bulletins|msins>` | Which alerts to compare: all (default), bulletins or msins |
+| `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated) |
+| `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
+| `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
+| `--as-of <DATE>` | Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339 |
+| `--export <csv|json>` | Write the table to a new file: csv or json |
+| `--no-fetch` | Do not invoke das-hound fetch. Fails if the data is not current |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `-v, --verbose` | Print each request URL and form parameters (never credentials) to stderr |
+
+### Examples
+
+Examples:
+  # Compare both bulletins and MSINs with Qualys
+  qualys auscert compare
+
+  # Bulletins only, limited to an asset tag
+  qualys auscert compare --source bulletins --tag SITE-A
+
+  # JSON, or write that JSON to a file
+  qualys auscert compare --json
+  qualys auscert compare --output compare.json
+
+  # Also write a CSV table (formula cells are guarded)
+  qualys auscert compare --export csv
+
+  # Read a fixture database and do not invoke das-hound
+  qualys auscert compare --database /tmp/das-hound.db --no-fetch
+
+## `qualys auscert sla`
+
+Report remediation SLA for matched Qualys detections
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | das-hound SQLite database (default: DAS_HOUND_HOME or the platform data dir) |
+| `--policy-dir <DIR>` | Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
+| `--source <all|bulletins|msins>` | Which alerts to compare: all (default), bulletins or msins |
+| `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated) |
+| `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
+| `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
+| `--as-of <DATE>` | Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339 |
+| `--export <csv|json>` | Write the table to a new file: csv or json |
+| `--no-fetch` | Do not invoke das-hound fetch. Fails if the data is not current |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `-v, --verbose` | Print each request URL and form parameters (never credentials) to stderr |
+
+### Examples
+
+Examples:
+  # SLA for every matched Qualys detection
+  qualys auscert sla
+
+  # Measure open findings to a chosen as-of date
+  qualys auscert sla --as-of 2026-12-23
+
+  # JSON or CSV
+  qualys auscert sla --json
+  qualys auscert sla --export csv
+
+  # Policy files in a chosen folder
+  qualys auscert sla --policy-dir /tmp/auscert-policy
+
+## `qualys auscert init-policy`
+
+Write example SLA and outside-policy files
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--policy-dir <DIR>` | Folder for sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
+| `--force` | Replace existing policy files |
+
+### Examples
+
+Examples:
+  # Write sla.toml and outside-policy.toml beside config.toml
+  qualys auscert init-policy
+
+  # Replace existing example files
+  qualys auscert init-policy --force
+
+  # Paths as JSON
+  qualys auscert init-policy --json
 
 ## `qualys gui`
 

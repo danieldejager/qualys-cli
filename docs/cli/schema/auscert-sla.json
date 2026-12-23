@@ -1,0 +1,264 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "AuscertFreshDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "bulletins_stale": {
+          "type": "boolean"
+        },
+        "fetch_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fetched": {
+          "type": "boolean"
+        },
+        "heartbeat_unix": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "interval_seconds": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "last_success_bulletins": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_success_msins": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msins_skipped": {
+          "type": "boolean"
+        },
+        "msins_stale": {
+          "type": "boolean"
+        },
+        "service_pid": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "service_running": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bulletins_stale",
+        "fetched",
+        "interval_seconds",
+        "msins_skipped",
+        "msins_stale",
+        "service_running"
+      ],
+      "type": "object"
+    },
+    "AuscertPolicyDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "outside_policy_file": {
+          "type": "string"
+        },
+        "severity_3_days": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "severity_4_days": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "severity_5_outside_policy_days": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "severity_5_patchable_days": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sla_file": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "outside_policy_file",
+        "sla_file"
+      ],
+      "type": "object"
+    },
+    "AuscertSlaRowDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "alerts": {
+          "type": "string"
+        },
+        "clock_end": {
+          "type": "string"
+        },
+        "cves": {
+          "type": "string"
+        },
+        "elapsed_days": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "first_found": {
+          "type": "string"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "host_ip": {
+          "type": "string"
+        },
+        "host_name": {
+          "type": "string"
+        },
+        "last_fixed": {
+          "type": "string"
+        },
+        "outside_policy": {
+          "type": "boolean"
+        },
+        "patchable": {
+          "type": "string"
+        },
+        "qid": {
+          "type": "string"
+        },
+        "qualys_severity": {
+          "type": "string"
+        },
+        "sla_class": {
+          "type": "string"
+        },
+        "sla_days": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alerts",
+        "clock_end",
+        "cves",
+        "first_found",
+        "host_id",
+        "host_ip",
+        "host_name",
+        "last_fixed",
+        "outside_policy",
+        "patchable",
+        "qid",
+        "qualys_severity",
+        "sla_class",
+        "status",
+        "title",
+        "verdict"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "as_of": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string"
+    },
+    "database": {
+      "type": "string"
+    },
+    "export_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "freshness": {
+      "$ref": "#/definitions/AuscertFreshDoc"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "policy": {
+      "$ref": "#/definitions/AuscertPolicyDoc"
+    },
+    "rows": {
+      "items": {
+        "$ref": "#/definitions/AuscertSlaRowDoc"
+      },
+      "type": "array"
+    },
+    "source": {
+      "type": "string"
+    },
+    "truncated": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "as_of",
+    "command",
+    "database",
+    "freshness",
+    "notes",
+    "policy",
+    "rows",
+    "source"
+  ],
+  "title": "AuscertSlaDoc",
+  "type": "object"
+}
