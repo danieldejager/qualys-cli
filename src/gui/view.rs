@@ -555,7 +555,12 @@ fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'
             ("ESC", "Back"),
             ("Q", "Quit"),
         ],
-        Screen::AuscertHosts => &[("UP/DOWN", "Move"), ("ESC", "Back"), ("Q", "Quit")],
+        Screen::AuscertHosts => &[
+            ("UP/DOWN", "Move"),
+            ("R", "Refresh"),
+            ("ESC", "Back"),
+            ("Q", "Quit"),
+        ],
     }
 }
 

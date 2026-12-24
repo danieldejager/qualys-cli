@@ -70,26 +70,31 @@ fn memory() -> &'static Mutex<HashMap<PathBuf, CveCache>> {
 #[cfg(test)]
 pub(crate) fn forget_memory(db_path: &Path) {
     if let Ok(mut mem) = memory().lock() {
+        mem.remove(&cache_key(db_path));
         mem.remove(db_path);
     }
 }
 
+fn cache_key(db_path: &Path) -> PathBuf {
+    std::fs::canonicalize(db_path).unwrap_or_else(|_| db_path.to_path_buf())
+}
+
 pub fn open_cache(db_path: &Path) -> Result<(Store, CveCache), String> {
     let store = Store::open(db_path)?;
+    let key = cache_key(db_path);
+    // SQLite is the durable copy. Memory is overlaid on top so a stale
+    // empty snapshot cannot hide rows that were already saved.
+    let mut cache = CveCache::load(&store)?;
     let mut mem = memory()
         .lock()
         .map_err(|_| "CVE cache lock failed".to_string())?;
-    if let Some(cache) = mem.get(db_path) {
-        return Ok((
-            store,
-            CveCache {
-                entries: cache.entries.clone(),
-            },
-        ));
+    if let Some(cached) = mem.get(&key) {
+        for (cve, entry) in &cached.entries {
+            cache.entries.insert(cve.clone(), entry.clone());
+        }
     }
-    let cache = CveCache::load(&store)?;
     mem.insert(
-        db_path.to_path_buf(),
+        key,
         CveCache {
             entries: cache.entries.clone(),
         },
@@ -100,7 +105,7 @@ pub fn open_cache(db_path: &Path) -> Result<(Store, CveCache), String> {
 fn remember(db_path: &Path, cache: &CveCache) {
     if let Ok(mut mem) = memory().lock() {
         mem.insert(
-            db_path.to_path_buf(),
+            cache_key(db_path),
             CveCache {
                 entries: cache.entries.clone(),
             },

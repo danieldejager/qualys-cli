@@ -416,7 +416,8 @@ terminal of at least 80x24.
 F3 opens the AusCert bulletin list from the local store. It does not
 fetch until Enter on a bulletin. Type to filter. ESC goes back one
 level and cancels a running lookup. R on the QID list refreshes that
-bulletin and replaces the CVE cache.
+bulletin and replaces the CVE cache. R on the host screen refreshes
+that QID. Host results stay in memory only while the GUI is running.
 
 A findings search is an IP or hostname, findings:<host>,
 findings:tag:Name, findings:tag:all:A,B, or findings:<host> tag:Name.

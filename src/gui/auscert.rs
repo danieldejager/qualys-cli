@@ -48,12 +48,13 @@ pub struct BulletinJob<'a> {
     pub saved_at: &'a str,
 }
 
-/// Look up each CVE separately. `progress(done, total)` runs after each CVE.
+/// Look up each CVE separately.
+/// `progress(done, total, cached, looked_up)` runs after each CVE.
 /// A set cancel flag stops before the next request and returns Cancelled.
 pub fn lookup_bulletin(
     kb_fetch: &Fetcher,
     job: &BulletinJob<'_>,
-    progress: &mut dyn FnMut(usize, usize),
+    progress: &mut dyn FnMut(usize, usize, usize, usize),
 ) -> Result<BulletinLookup, String> {
     let settings = job.settings;
     let username = job.username;
@@ -68,7 +69,7 @@ pub fn lookup_bulletin(
     let mut looked_up = 0usize;
     let mut saved_at: Option<String> = None;
     let total = cves.len();
-    progress(0, total);
+    progress(0, total, 0, 0);
     for (i, raw) in cves.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
@@ -77,7 +78,7 @@ pub fn lookup_bulletin(
             Ok(id) => id,
             Err(_) => {
                 unmatched.push(raw.clone());
-                progress(i + 1, total);
+                progress(i + 1, total, from_cache, looked_up);
                 continue;
             }
         };
@@ -115,7 +116,7 @@ pub fn lookup_bulletin(
                 cve: cve.clone(),
             });
         }
-        progress(i + 1, total);
+        progress(i + 1, total, from_cache, looked_up);
     }
     if cancel.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
@@ -149,6 +150,59 @@ pub fn lookup_hosts(
         return Err("Cancelled".into());
     }
     Ok((open_hosts(hosts, &qid.to_string()), truncated))
+}
+
+#[derive(Clone)]
+struct CachedHosts {
+    hosts: Vec<Host>,
+    truncated: Option<String>,
+}
+
+fn host_memory() -> &'static std::sync::Mutex<std::collections::HashMap<(u64, String), CachedHosts>>
+{
+    static MEM: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(u64, String), CachedHosts>>,
+    > = std::sync::OnceLock::new();
+    MEM.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// GUI host lookup. Successful results, including an empty list, stay in
+/// memory for this process. Failed and cancelled lookups are not stored.
+pub fn lookup_hosts_gui(
+    det_fetch: &Fetcher,
+    settings: &Settings,
+    username: &str,
+    password: &str,
+    qid: u64,
+    cancel: &AtomicBool,
+    refresh: bool,
+) -> Result<(Vec<Host>, Option<String>, bool), String> {
+    let key = (qid, hosts::DEFAULT_STATUS.to_string());
+    if !refresh {
+        if let Ok(mem) = host_memory().lock() {
+            if let Some(hit) = mem.get(&key) {
+                return Ok((hit.hosts.clone(), hit.truncated.clone(), true));
+            }
+        }
+    }
+    let (hosts, truncated) = lookup_hosts(det_fetch, settings, username, password, qid, cancel)?;
+    if let Ok(mut mem) = host_memory().lock() {
+        mem.insert(
+            key,
+            CachedHosts {
+                hosts: hosts.clone(),
+                truncated: truncated.clone(),
+            },
+        );
+    }
+    Ok((hosts, truncated, false))
+}
+
+#[cfg(test)]
+pub(crate) fn clear_host_memory() {
+    if let Ok(mut mem) = host_memory().lock() {
+        mem.clear();
+    }
 }
 
 pub fn open_status(status: &str) -> bool {
@@ -305,7 +359,7 @@ mod tests {
                 refresh: false,
                 saved_at: "2026-12-23T12:00:00Z",
             },
-            &mut |done, total| marks.push((done, total)),
+            &mut |done, total, _, _| marks.push((done, total)),
         )
         .unwrap();
         SEEN.with(|seen| {
@@ -344,7 +398,7 @@ mod tests {
                 refresh: false,
                 saved_at: "2026-12-23T12:00:00Z",
             },
-            &mut |_, _| {},
+            &mut |_, _, _, _| {},
         )
         .unwrap_err();
         assert_eq!(err, "Cancelled");
@@ -373,7 +427,7 @@ mod tests {
                     refresh: false,
                     saved_at: "2026-12-23T12:00:00Z",
                 },
-                &mut |_, _| {},
+                &mut |_, _, _, _| {},
             )
             .unwrap_err()
         });
@@ -417,6 +471,82 @@ mod tests {
         let kept = open_hosts(hosts, "900001");
         let ips: Vec<_> = kept.iter().map(|h| h.ip.as_str()).collect();
         assert_eq!(ips, ["192.0.2.10", "192.0.2.12", "192.0.2.13"]);
+    }
+
+    #[test]
+    fn second_bulletin_lookup_uses_the_cve_cache() {
+        SEEN.with(|seen| seen.borrow_mut().clear());
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("bulletins.db");
+        let cves: Vec<String> = (1..=11).map(|n| format!("CVE-2099-{n:04}")).collect();
+        let settings = settings();
+        let cancel = AtomicBool::new(false);
+        let job = |refresh: bool| BulletinJob {
+            settings: &settings,
+            username: "alice",
+            password: "pw",
+            bulletin_id: "ESB-2099.0001",
+            cves: &cves,
+            cancel: &cancel,
+            db_path: &db,
+            refresh,
+            saved_at: "2026-12-23T12:00:00Z",
+        };
+        lookup_bulletin(&kb_hit, &job(false), &mut |_, _, _, _| {}).unwrap();
+        let first = SEEN.with(|seen| seen.borrow().len());
+        assert_eq!(first, 11);
+        let second = lookup_bulletin(&kb_hit, &job(false), &mut |_, _, _, _| {}).unwrap();
+        assert_eq!(SEEN.with(|seen| seen.borrow().len()), 11);
+        assert_eq!(
+            second.cache_note.as_deref(),
+            Some("11 CVE(s) from cache, saved 2026-12-23T12:00:00Z")
+        );
+        crate::auscert::kbcache::forget_memory(&db);
+        lookup_bulletin(&kb_hit, &job(false), &mut |_, _, _, _| {}).unwrap();
+        assert_eq!(SEEN.with(|seen| seen.borrow().len()), 11);
+    }
+
+    #[test]
+    fn gui_host_cache_skips_a_repeat_lookup_until_refresh() {
+        clear_host_memory();
+        HOST_CALLS.with(|c| c.set(0));
+        let cancel = AtomicBool::new(false);
+        let first = lookup_hosts_gui(
+            &det_count,
+            &settings(),
+            "alice",
+            "pw",
+            900001,
+            &cancel,
+            false,
+        )
+        .unwrap();
+        assert!(!first.2);
+        let second = lookup_hosts_gui(
+            &det_count,
+            &settings(),
+            "alice",
+            "pw",
+            900001,
+            &cancel,
+            false,
+        )
+        .unwrap();
+        assert!(second.2);
+        HOST_CALLS.with(|c| assert_eq!(c.get(), 1));
+        let refreshed = lookup_hosts_gui(
+            &det_count,
+            &settings(),
+            "alice",
+            "pw",
+            900001,
+            &cancel,
+            true,
+        )
+        .unwrap();
+        assert!(!refreshed.2);
+        HOST_CALLS.with(|c| assert_eq!(c.get(), 2));
+        clear_host_memory();
     }
 
     #[test]

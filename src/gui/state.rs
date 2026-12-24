@@ -324,6 +324,7 @@ pub enum Action {
     AuscertHosts {
         id: u64,
         qid: u64,
+        refresh: bool,
     },
 }
 
@@ -335,6 +336,7 @@ pub enum AuscertLoaded {
         qid: String,
         hosts: Vec<Host>,
         truncated: Option<String>,
+        from_cache: bool,
     },
 }
 
@@ -737,8 +739,7 @@ impl App {
                 self.auscert_unmatched.clear();
                 self.auscert_hosts.clear();
                 self.status = format!(
-                    "Looking up {} CVEs for {bulletin_id}: 0 of {}",
-                    cves.len(),
+                    "Checking CVEs for {bulletin_id}: 0 of {} (0 cached, 0 looked up)",
                     cves.len()
                 );
                 Action::AuscertKb {
@@ -748,17 +749,24 @@ impl App {
                     refresh,
                 }
             }
-            Action::AuscertHosts { qid, .. } => {
+            Action::AuscertHosts { qid, refresh, .. } => {
                 self.auscert_hosts.clear();
                 self.status = format!("Loading hosts for QID {qid}...");
-                Action::AuscertHosts { id, qid }
+                Action::AuscertHosts { id, qid, refresh }
             }
             other => other,
         }
     }
 
     /// Progress from a running bulletin lookup. Ignored after cancel.
-    pub fn auscert_progress(&mut self, id: u64, done: usize, total: usize) {
+    pub fn auscert_progress(
+        &mut self,
+        id: u64,
+        done: usize,
+        total: usize,
+        cached: usize,
+        looked_up: usize,
+    ) {
         if self.pending != Some(id) {
             return;
         }
@@ -767,7 +775,9 @@ impl App {
             .as_ref()
             .map(|b| b.bulletin_id.as_str())
             .unwrap_or("bulletin");
-        self.status = format!("Looking up CVEs for {bulletin}: {done} of {total}");
+        self.status = format!(
+            "Checking CVEs for {bulletin}: {done} of {total} ({cached} cached, {looked_up} looked up)"
+        );
         self.status_kind = StatusKind::Loading;
     }
 
@@ -806,6 +816,7 @@ impl App {
                 qid,
                 hosts,
                 truncated,
+                from_cache,
             }) => {
                 self.auscert_qid = Some(qid.clone());
                 self.auscert_hosts = hosts;
@@ -817,6 +828,11 @@ impl App {
                         self.info(format!("No hosts with an open detection for QID {qid}"))
                     }
                     (None, n) => self.info(format!("{n} hosts loaded")),
+                }
+                if from_cache {
+                    self.note = Some("Hosts from cache".into());
+                } else {
+                    self.note = Some("Hosts looked up now".into());
                 }
             }
         }
@@ -922,7 +938,11 @@ impl App {
                     return Action::None;
                 };
                 match row.qid.parse::<u64>() {
-                    Ok(qid) => self.start_auscert(Action::AuscertHosts { id: 0, qid }),
+                    Ok(qid) => self.start_auscert(Action::AuscertHosts {
+                        id: 0,
+                        qid,
+                        refresh: false,
+                    }),
                     Err(_) => {
                         self.error(format!("invalid QID in response: '{}'", row.qid));
                         Action::None
@@ -944,11 +964,22 @@ impl App {
     fn key_auscert_hosts(&mut self, code: KeyCode) -> Action {
         match code {
             KeyCode::Char('q') | KeyCode::Char('Q') => Action::Quit,
+            KeyCode::Char('r') | KeyCode::Char('R') if !self.loading() => {
+                let Some(qid) = self.auscert_qid.as_deref().and_then(|q| q.parse().ok()) else {
+                    return Action::None;
+                };
+                self.start_auscert(Action::AuscertHosts {
+                    id: 0,
+                    qid,
+                    refresh: true,
+                })
+            }
             KeyCode::Esc => {
                 if self.loading() {
                     self.cancel_auscert();
                 } else {
                     self.screen = Screen::AuscertQids;
+                    self.note = None;
                     self.info("");
                 }
                 Action::None
@@ -2157,16 +2188,18 @@ mod tests {
             a.note.as_deref(),
             Some("No Knowledge Base match: CVE-2099-0099")
         );
-        let Action::AuscertHosts { id, qid } = a.on_key(key(KeyCode::Enter)) else {
+        let Action::AuscertHosts { id, qid, refresh } = a.on_key(key(KeyCode::Enter)) else {
             panic!()
         };
         assert_eq!(qid, 900001);
+        assert!(!refresh);
         a.on_auscert_loaded(
             id,
             Ok(AuscertLoaded::Hosts {
                 qid: "900001".into(),
                 hosts: vec![host("192.0.2.10")],
                 truncated: None,
+                from_cache: false,
             }),
         );
         assert_eq!(a.screen, Screen::AuscertHosts);
@@ -2213,6 +2246,44 @@ mod tests {
     }
 
     #[test]
+    fn auscert_host_refresh_and_cache_note() {
+        let mut a = App::new();
+        a.open_auscert(Ok(vec![listed(
+            "ESB-2099.0001",
+            "Older bulletin",
+            "CVE-2099-0001",
+            "Tue, 01 Dec 2026 00:00:00 +0000",
+        )]));
+        a.screen = Screen::AuscertHosts;
+        a.auscert_qid = Some("900001".into());
+        a.on_auscert_loaded(
+            0,
+            Ok(AuscertLoaded::Hosts {
+                qid: "900001".into(),
+                hosts: vec![host("192.0.2.10")],
+                truncated: None,
+                from_cache: true,
+            }),
+        );
+        // pending is none, so a stale id is ignored. Drive the note through a real lookup id.
+        let Action::AuscertHosts { id, refresh, .. } = a.on_key(key(KeyCode::Char('r'))) else {
+            panic!()
+        };
+        assert!(refresh);
+        a.on_auscert_loaded(
+            id,
+            Ok(AuscertLoaded::Hosts {
+                qid: "900001".into(),
+                hosts: vec![host("192.0.2.10")],
+                truncated: None,
+                from_cache: true,
+            }),
+        );
+        assert_eq!(a.note.as_deref(), Some("Hosts from cache"));
+        assert_eq!(a.screen, Screen::AuscertHosts);
+    }
+
+    #[test]
     fn auscert_cancel_ignores_late_results() {
         let mut a = App::new();
         a.open_auscert(Ok(vec![listed(
@@ -2224,8 +2295,10 @@ mod tests {
         let Action::AuscertKb { id, .. } = a.on_key(key(KeyCode::Enter)) else {
             panic!()
         };
-        a.auscert_progress(id, 1, 2);
+        a.auscert_progress(id, 1, 2, 1, 0);
+        assert!(a.status.contains("Checking CVEs"), "{}", a.status);
         assert!(a.status.contains("1 of 2"), "{}", a.status);
+        assert!(a.status.contains("1 cached"), "{}", a.status);
         a.on_key(key(KeyCode::Esc));
         assert!(!a.loading());
         assert!(a.auscert_cancel.load(std::sync::atomic::Ordering::Relaxed));
@@ -2247,7 +2320,7 @@ mod tests {
         );
         assert_eq!(a.screen, Screen::AuscertList);
         assert!(a.auscert_qids.is_empty());
-        a.auscert_progress(id, 2, 2);
+        a.auscert_progress(id, 2, 2, 2, 0);
         assert_eq!(a.status, "Cancelled");
     }
 

@@ -234,7 +234,13 @@ enum RunbookMsg {
 }
 
 enum AuscertMsg {
-    Progress { id: u64, done: usize, total: usize },
+    Progress {
+        id: u64,
+        done: usize,
+        total: usize,
+        cached: usize,
+        looked_up: usize,
+    },
     Done(u64, Result<AuscertLoaded, String>),
 }
 
@@ -244,7 +250,7 @@ fn auscert_kb_live(
     cves: &[String],
     cancel: &std::sync::atomic::AtomicBool,
     refresh: bool,
-    progress: &mut dyn FnMut(usize, usize),
+    progress: &mut dyn FnMut(usize, usize, usize, usize),
 ) -> Result<AuscertLoaded, String> {
     let config_path = config::default_config_path()?;
     let env = |k: &str| std::env::var(k).ok();
@@ -277,6 +283,7 @@ fn auscert_hosts_live(
     profile: Option<&str>,
     qid: u64,
     cancel: &std::sync::atomic::AtomicBool,
+    refresh: bool,
 ) -> Result<AuscertLoaded, String> {
     let config_path = config::default_config_path()?;
     let env = |k: &str| std::env::var(k).ok();
@@ -285,12 +292,14 @@ fn auscert_hosts_live(
     let det_fetch = |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
         conntest::post_form_to(&s.url, DETECTION_PATH, s, u, p, f)
     };
-    let (hosts, truncated) =
-        auscert::lookup_hosts(&det_fetch, &settings, &username, &password, qid, cancel)?;
+    let (hosts, truncated, from_cache) = auscert::lookup_hosts_gui(
+        &det_fetch, &settings, &username, &password, qid, cancel, refresh,
+    )?;
     Ok(AuscertLoaded::Hosts {
         qid: qid.to_string(),
         hosts,
         truncated,
+        from_cache,
     })
 }
 
@@ -406,7 +415,13 @@ pub fn run(args: &Args) -> Result<(), String> {
         }
         while let Ok(m) = arx.try_recv() {
             match m {
-                AuscertMsg::Progress { id, done, total } => app.auscert_progress(id, done, total),
+                AuscertMsg::Progress {
+                    id,
+                    done,
+                    total,
+                    cached,
+                    looked_up,
+                } => app.auscert_progress(id, done, total, cached, looked_up),
                 AuscertMsg::Done(id, result) => app.on_auscert_loaded(id, result),
             }
         }
@@ -434,9 +449,16 @@ pub fn run(args: &Args) -> Result<(), String> {
                 let cancel = app.auscert_cancel.clone();
                 std::thread::spawn(move || {
                     let ptx = atx.clone();
-                    let mut progress = |done: usize, total: usize| {
-                        let _ = ptx.send(AuscertMsg::Progress { id, done, total });
-                    };
+                    let mut progress =
+                        |done: usize, total: usize, cached: usize, looked_up: usize| {
+                            let _ = ptx.send(AuscertMsg::Progress {
+                                id,
+                                done,
+                                total,
+                                cached,
+                                looked_up,
+                            });
+                        };
                     let r = auscert_kb_live(
                         profile.as_deref(),
                         &bulletin_id,
@@ -448,12 +470,12 @@ pub fn run(args: &Args) -> Result<(), String> {
                     let _ = atx.send(AuscertMsg::Done(id, r));
                 });
             }
-            Action::AuscertHosts { id, qid } => {
+            Action::AuscertHosts { id, qid, refresh } => {
                 let atx = atx.clone();
                 let profile = args.profile.clone();
                 let cancel = app.auscert_cancel.clone();
                 std::thread::spawn(move || {
-                    let r = auscert_hosts_live(profile.as_deref(), qid, &cancel);
+                    let r = auscert_hosts_live(profile.as_deref(), qid, &cancel, refresh);
                     let _ = atx.send(AuscertMsg::Done(id, r));
                 });
             }
