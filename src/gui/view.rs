@@ -494,6 +494,7 @@ fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'
             ("TAB", "Field"),
             ("ESC", "Back"),
             ("F2", "Runbook"),
+            ("F3", "AusCert"),
             ("Q", "Quit"),
         ],
         Screen::Runbook => &[
@@ -541,6 +542,25 @@ fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'
             ("/", "Search"),
             ("Q", "Quit"),
         ],
+        Screen::AuscertList => &[
+            ("UP/DOWN", "Move"),
+            ("ENTER", "Lookup"),
+            ("ESC", "Back"),
+            ("Q", "Filter"),
+        ],
+        Screen::AuscertQids => &[
+            ("UP/DOWN", "Move"),
+            ("ENTER", "Hosts"),
+            ("R", "Refresh"),
+            ("ESC", "Back"),
+            ("Q", "Quit"),
+        ],
+        Screen::AuscertHosts => &[
+            ("UP/DOWN", "Move"),
+            ("R", "Refresh"),
+            ("ESC", "Back"),
+            ("Q", "Quit"),
+        ],
     }
 }
 
@@ -586,6 +606,9 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
         Screen::Findings => "FINDINGS",
         Screen::FindingDetail => "FINDING",
         Screen::Runbook => "RUNBOOK",
+        Screen::AuscertList => "AUSCERT",
+        Screen::AuscertQids => "AUSCERT QIDS",
+        Screen::AuscertHosts => "AUSCERT HOSTS",
     };
     put(
         c.buf,
@@ -850,6 +873,131 @@ pub fn render(buf: &mut Buffer, area: Rect, app: &mut App, t: Theme, show_banner
                 draw_runbook(&mut c, h, f);
             }
         }
+        Screen::AuscertList => {
+            c.field(3, "SEARCH", &app.auscert_filter);
+            c.text(
+                4,
+                "Filter by bulletin ID, title or CVE. Local store only.",
+                t.base,
+            );
+            c.text(5, "", t.base);
+            c.text(6, "", t.base);
+            let rows = app
+                .auscert_visible()
+                .into_iter()
+                .map(|b| {
+                    let cvss = b.cvss_max.map(|n| format!("{n:.1}")).unwrap_or_default();
+                    vec![
+                        b.bulletin_id.clone(),
+                        b.published_at.clone(),
+                        cvss,
+                        b.cve_names.len().to_string(),
+                        b.title.clone(),
+                    ]
+                })
+                .collect();
+            let n = app.auscert_view.len();
+            app.page_rows = draw_table(
+                &mut c,
+                h,
+                Table {
+                    title: format!("BULLETINS ({n})"),
+                    headers: &["BULLETIN", "PUBLISHED", "CVSS", "CVES", "TITLE"],
+                    fixed: vec![16, 28, 6, 6],
+                    rows,
+                    sel: if n == 0 { None } else { Some(app.auscert_sel) },
+                },
+            );
+        }
+        Screen::AuscertQids => {
+            let id = app
+                .auscert_bulletin
+                .as_ref()
+                .map(|b| b.bulletin_id.clone())
+                .unwrap_or_default();
+            let title = app
+                .auscert_bulletin
+                .as_ref()
+                .map(|b| b.title.clone())
+                .unwrap_or_default();
+            c.field(3, "BULLETIN", &id);
+            c.field(4, "TITLE", &title);
+            c.text(5, "", t.base);
+            c.text(6, "ENTER shows hosts with an open detection.", t.base);
+            let rows = app
+                .auscert_qids
+                .iter()
+                .map(|r| {
+                    vec![
+                        r.qid.clone(),
+                        severity_label(&r.severity),
+                        r.title.clone(),
+                        r.cve.clone(),
+                    ]
+                })
+                .collect();
+            let n = app.auscert_qids.len();
+            app.page_rows = draw_table(
+                &mut c,
+                h,
+                Table {
+                    title: format!("MATCHING QIDS ({n})"),
+                    headers: &["QID", "SEVERITY", "TITLE", "CVE"],
+                    fixed: vec![12, 14, 28],
+                    rows,
+                    sel: if n == 0 {
+                        None
+                    } else {
+                        Some(app.auscert_qid_sel)
+                    },
+                },
+            );
+        }
+        Screen::AuscertHosts => {
+            let qid = app.auscert_qid.clone().unwrap_or_default();
+            c.field(3, "QID", &qid);
+            c.text(
+                4,
+                "Status New, Active or Re-Opened. Fixed is excluded.",
+                t.base,
+            );
+            c.text(5, "", t.base);
+            c.text(6, "", t.base);
+            let rows = app
+                .auscert_hosts
+                .iter()
+                .map(|hst| {
+                    let status = hst
+                        .detections
+                        .iter()
+                        .find(|d| d.qid == qid)
+                        .map(|d| d.status.clone())
+                        .unwrap_or_default();
+                    vec![
+                        hst.ip.clone(),
+                        crate::hosts::name_of(hst).to_string(),
+                        hst.os.clone(),
+                        status,
+                    ]
+                })
+                .collect();
+            let n = app.auscert_hosts.len();
+            app.page_rows = draw_table(
+                &mut c,
+                h,
+                Table {
+                    title: format!("AFFECTED HOSTS ({n})"),
+                    headers: &["IP", "HOSTNAME", "OS", "STATUS"],
+                    fixed: vec![18, 24, 18],
+                    rows,
+                    sel: if n == 0 {
+                        None
+                    } else {
+                        Some(app.auscert_host_sel)
+                    },
+                },
+            );
+        }
     }
 
     // Status line and key bar.
@@ -1042,6 +1190,15 @@ pub mod tests {
             "{}",
             row_text(&b, 22)
         );
+        assert!(
+            row_text(&b, 22).contains("F3 AusCert"),
+            "{}",
+            row_text(&b, 22)
+        );
+        assert_eq!(
+            app.on_key(KeyEvent::from(KeyCode::F(3))),
+            Action::OpenAuscert
+        );
         assert_eq!(
             app.on_key(KeyEvent::from(KeyCode::F(2))),
             Action::OpenRunbook
@@ -1175,7 +1332,7 @@ pub mod tests {
         let mut parts = v.split('.');
         let expect = format!("v{}.{}", parts.next().unwrap(), parts.next().unwrap());
         assert_eq!(short_version(), expect);
-        assert_eq!(short_version(), "v1.3");
+        assert_eq!(short_version(), "v1.4");
     }
 
     #[test]

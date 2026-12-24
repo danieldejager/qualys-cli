@@ -2,7 +2,7 @@
 
 A terminal tool for Qualys. Look up QIDs and CVEs, list affected hosts and open findings, follow severity trends, browse it all in a full-screen terminal UI, and build a patch remediation workbook (Excel) for a site or a set of asset tags.
 
-Version 1.3.2. Works on Linux x86_64, macOS (Apple Silicon and Intel) and Windows x86_64.
+Version 1.4.0. Works on Linux x86_64, macOS (Apple Silicon and Intel) and Windows x86_64.
 
 Qualys is a trademark of its owner. This is an independent, unofficial tool and is not affiliated with, endorsed by or sponsored by Qualys, Inc. It only calls the documented Qualys API.
 
@@ -19,6 +19,7 @@ All hosts, IPs, tags and sites in this file are invented examples (`host01.examp
 - [qualys hosts --status](#qualys-hosts---status-severity-trend)
 - [qualys findings](#qualys-findings-open-findings-for-a-host-or-tag)
 - [qualys runbook](#qualys-runbook-patch-remediation-workbook)
+- [qualys auscert](#qualys-auscert-auscert-bulletins-and-sla)
 - [qualys gui](#qualys-gui-terminal-ui)
 - [qualys docs and qualys swagger](#qualys-docs-and-qualys-swagger)
 - [qualys uninstall and qualys logout](#qualys-uninstall-and-qualys-logout)
@@ -27,13 +28,13 @@ All hosts, IPs, tags and sites in this file are invented examples (`host01.examp
 
 ## Install
 
-Download from the [v1.3.2 release](https://github.com/danieldejager/qualys-cli/releases/tag/v1.3.2). It has four assets:
+Download from the [v1.4.0 release](https://github.com/danieldejager/qualys-cli/releases/tag/v1.4.0). It has four assets:
 
 | Asset | Contents |
 | --- | --- |
-| `qualys-v1.3.2-macos-universal.tar.gz` | One macOS `qualys` binary with arm64 and x86_64 slices, signed with a Developer ID Application certificate and notarised by Apple, plus `LICENSE` and `README.md` |
-| `qualys-v1.3.2-linux-x86_64.tar.gz` | Linux x86_64 `qualys` (links libdbus for Secret Service), plus `LICENSE` and `README.md` |
-| `qualys-v1.3.2-windows-x86_64.zip` | Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md` |
+| `qualys-v1.4.0-macos-universal.tar.gz` | One macOS `qualys` binary with arm64 and x86_64 slices, signed with a Developer ID Application certificate and notarised by Apple, plus `LICENSE` and `README.md` |
+| `qualys-v1.4.0-linux-x86_64.tar.gz` | Linux x86_64 `qualys` (links libdbus for Secret Service), plus `LICENSE` and `README.md` |
+| `qualys-v1.4.0-windows-x86_64.zip` | Windows x86_64 (MSVC) `qualys.exe`, plus `LICENSE` and `README.md` |
 | `SHA256SUMS` | SHA-256 of the three archives |
 
 Each archive unpacks to a folder with the same name as the archive.
@@ -41,11 +42,11 @@ Each archive unpacks to a folder with the same name as the archive.
 ### macOS (signed and notarised)
 
 ```
-curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.3.2/qualys-v1.3.2-macos-universal.tar.gz
-curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.3.2/SHA256SUMS
+curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.4.0/qualys-v1.4.0-macos-universal.tar.gz
+curl -LO https://github.com/danieldejager/qualys-cli/releases/download/v1.4.0/SHA256SUMS
 grep macos-universal SHA256SUMS | shasum -a 256 -c -
-tar -xzf qualys-v1.3.2-macos-universal.tar.gz
-cd qualys-v1.3.2-macos-universal
+tar -xzf qualys-v1.4.0-macos-universal.tar.gz
+cd qualys-v1.4.0-macos-universal
 codesign --verify --strict --verbose=2 ./qualys
 lipo -info ./qualys
 ./qualys --version
@@ -53,10 +54,10 @@ lipo -info ./qualys
 
 What to expect:
 
-- `shasum` prints `qualys-v1.3.2-macos-universal.tar.gz: OK`.
+- `shasum` prints `qualys-v1.4.0-macos-universal.tar.gz: OK`.
 - `codesign --verify --strict --verbose=2 ./qualys` prints `valid on disk` and `satisfies its Designated Requirement`. `codesign --display --verbose=4 ./qualys` shows the Developer ID Application authority and the hardened runtime.
 - `lipo -info` lists `x86_64 arm64`.
-- `./qualys --version` prints `qualys 1.3.2`.
+- `./qualys --version` prints `qualys 1.4.0`.
 
 A bare executable cannot hold a stapled ticket, so Gatekeeper checks the notarisation ticket online the first time a downloaded copy runs. Move the binary somewhere on your PATH, for example `sudo mv ./qualys /usr/local/bin/`.
 
@@ -64,15 +65,15 @@ A bare executable cannot hold a stapled ticket, so Gatekeeper checks the notaris
 
 ```
 grep linux-x86_64 SHA256SUMS | sha256sum -c -
-tar -xzf qualys-v1.3.2-linux-x86_64.tar.gz
-./qualys-v1.3.2-linux-x86_64/qualys --version
+tar -xzf qualys-v1.4.0-linux-x86_64.tar.gz
+./qualys-v1.4.0-linux-x86_64/qualys --version
 ```
 
 The binary needs libdbus at run time (present on desktop distributions). Without a Secret Service daemon, supply the password with `QUALYS_PASSWORD`.
 
 ### Windows
 
-Unpack `qualys-v1.3.2-windows-x86_64.zip` and run `qualys.exe` from PowerShell or Windows Terminal. Check the archive with `Get-FileHash .\qualys-v1.3.2-windows-x86_64.zip -Algorithm SHA256` against `SHA256SUMS`. If SmartScreen appears, choose More info, then Run anyway.
+Unpack `qualys-v1.4.0-windows-x86_64.zip` and run `qualys.exe` from PowerShell or Windows Terminal. Check the archive with `Get-FileHash .\qualys-v1.4.0-windows-x86_64.zip -Algorithm SHA256` against `SHA256SUMS`. If SmartScreen appears, choose More info, then Run anyway.
 
 ## Configure and credentials
 
@@ -139,7 +140,8 @@ The password is stored only in the OS secret store, service `qualys-cli`, accoun
 | `qualys hosts` | List hosts with a detection for QIDs or CVEs, or a severity trend by status |
 | `qualys findings` | List open findings for a host or an asset tag |
 | `qualys runbook` | Build a patch remediation workbook (Excel) for a site or asset tags |
-| `qualys gui` | Full-screen lookup by QID, CVE, IP, hostname or tag, plus the Runbook screen |
+| `qualys auscert` | Collect AusCert bulletins, compare them with Qualys assets, and report remediation SLA |
+| `qualys gui` | Full-screen lookup by QID, CVE, IP, hostname or tag, plus the Runbook and AusCert screens |
 | `qualys uninstall` | Remove stored credentials, config and cache from this computer |
 | `qualys logout` | Remove only the stored credentials (keeps config and cache) |
 | `qualys docs api` / `qualys docs cli` | Write the offline API page or the CLI reference and open it |
@@ -377,6 +379,118 @@ Fifteen checks run on the workbook model before it is saved: totals match across
 
 Requests are sequential. On HTTP 409 or 429 the client reads `X-RateLimit-ToWait-Sec`, waits (30 s when absent, at most 120 s) and retries once.
 
+## qualys auscert: AusCert bulletins and SLA
+
+`qualys auscert` downloads the public AusCert bulletin RSS feed, keeps its own SQLite store, compares those bulletins with Qualys assets, and reports remediation SLA. The feed needs no key and returns the latest items. Each fetch adds new bulletins and keeps ones already stored, so history grows past the latest feed.
+
+```
+qualys auscert configure
+qualys auscert fetch
+qualys auscert agent
+qualys auscert status
+qualys auscert list
+qualys auscert show ESB-2099.0001
+qualys auscert compare
+qualys auscert compare --bulletin ESB-2099.0001
+qualys auscert sla
+qualys auscert sla --bulletin ESB-2099.0001
+qualys auscert init-policy
+```
+
+| Subcommand | What it does |
+| --- | --- |
+| `configure` | Show the fetch schedule, or set it with `--interval` (default 1 hour) |
+| `fetch` | Download the public RSS feed once and store the bulletins |
+| `agent` | Fetch now, then again on the configured interval |
+| `status` | Bulletin count and freshness |
+| `list` | Stored bulletins, newest published date first. Local store only |
+| `show` | One stored bulletin, including CVEs, product and link. Local store only |
+| `compare` | Match stored bulletins to Qualys hosts and detections |
+| `sla` | Remediation SLA for each matched Qualys detection on each asset |
+| `init-policy` | Write example `sla.toml` and `outside-policy.toml` for the analyst to edit |
+
+On macOS the store is `~/Library/Application Support/qualys-cli/auscert/bulletins.db`, beside the schedule file `config.toml` in that same `auscert` folder. `QUALYS_AUSCERT_HOME` overrides the folder. `--database` overrides the SQLite file. Top-level `qualys configure` is unchanged and still sets Qualys API credentials.
+
+### Schedule and agent
+
+`qualys auscert configure` with no `--interval` prints the current settings. `--interval` accepts seconds or a suffix such as `30m` or `1h`. The value must be at least 60 seconds and at most 7 days.
+
+`qualys auscert agent` fetches immediately, then waits for the configured interval. `qualys auscert agent --once` fetches once and exits. A launchd agent on macOS can run the binary with argument `auscert agent`. This tool does not install that agent. Example, with the binary path adjusted to the machine:
+
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>qualys-cli.auscert</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/qualys</string>
+    <string>auscert</string>
+    <string>agent</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+</dict>
+</plist>
+```
+
+### Freshness
+
+When `status`, `compare` or `sla` runs, the store is stale if it has never been fetched successfully, or if the last successful fetch is older than the configured interval. The CLI then fetches once and says so on stderr. If that fetch fails, the command exits 1, reports the real error, and does not present stale bulletin data as current. `--no-fetch` skips the fetch and fails when the data is not current. Qualys credentials are never printed.
+
+### List and show
+
+`qualys auscert list` and `qualys auscert show` read the local store only. They do not fetch the RSS feed and they do not call Qualys. `list` prints bulletin ID, published date, title, CVSS and CVE count, newest parsed date first. Published dates are the RSS text, for example `Wed, 23 Dec 2026 00:31:08 +0000`. A bulletin with a missing or unparseable date is listed last. Equal dates, and undated bulletins, stay in bulletin ID order. `show` needs the bulletin ID. An unknown ID is an error.
+
+### Matching
+
+`--bulletin` on `compare` and `sla` selects one or more bulletin IDs, repeatable or comma separated. Only those bulletins are compared, so only their CVEs are looked up. Without `--bulletin`, every stored bulletin is compared. An unknown ID is an error that names the ID. Matching is by bulletin ID, not by list position. IDs are matched without regard to case. Stored IDs are the ESB or ASB identifiers from the feed.
+
+Each CVE to QID result is cached by CVE, including CVEs with no Knowledge Base match. The cache is kept in the bulletin store and stays until you refresh. `--refresh` on `compare` and `sla` ignores the cache for the CVEs in that run and replaces those entries. Host lists are looked up fresh every time.
+
+Bulletins have CVE names and no host. Each CVE is resolved to QIDs with the Knowledge Base (`cve=`), then Host List Detection is called for those QIDs with status New, Active, Re-Opened and Fixed. A bulletin matches a Qualys detection when the detection QID is one of those QIDs and the Knowledge Base CVEs overlap the bulletin CVEs. Qualys severity is taken from the detection, or from the Knowledge Base when the detection has none. The Qualys PATCHABLE flag is shown separately from severity. `--tag` uses the same Host List Detection tag filter as `qualys hosts --tag`.
+
+### SLA
+
+The clock starts at Qualys `FIRST_FOUND_DATETIME` for that QID on that asset. When the detection is Fixed, the clock ends at `LAST_FIXED_DATETIME`. Open findings are measured to now, or to `--as-of`. Elapsed whole days less than or equal to the SLA days are `within SLA`; more days are `breached`.
+
+SLA days are not built in. Run `qualys auscert init-policy` and set:
+
+| Key | Used for |
+| --- | --- |
+| `severity_5_outside_policy_days` | Severity 5 findings that are not patchable, and patchable severity 5 findings listed in `outside-policy.toml` |
+| `severity_5_patchable_days` | Severity 5 findings with Qualys PATCHABLE 1 that are not on the outside-policy list |
+| `severity_4_days` | Severity 4 |
+| `severity_3_days` | Severity 3 |
+
+The SLA class names the rule that applied: `severity 5 patchable`, `severity 5 not patchable`, or `severity 5 listed outside policy`. Severity 1 and 2 are shown as `No SLA set`. If a needed day count is missing, the verdict is `SLA days not configured`.
+
+The analyst lists QIDs and CVEs in `outside-policy.toml` for patchable severity 5 findings that sit outside the patching policy. A finding is listed when its QID is listed or any of its CVEs is listed. A severity 5 finding that Qualys marks not patchable uses `severity_5_outside_policy_days` even when it is not listed, because those findings often need an upgrade rather than a short patch window.
+
+Policy files live in `auscert/` beside `config.toml`, or in `--policy-dir`.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store |
+| `--bulletin <ID[,ID...]>` | On `compare` and `sla`: compare only these bulletin IDs |
+| `--refresh` | On `compare` and `sla`: look the selected CVEs up again and replace the cache |
+| `--policy-dir <DIR>` | Folder with `sla.toml` and `outside-policy.toml` |
+| `--interval <INTERVAL>` | On `configure`: set the fetch interval |
+| `--once` | On `agent`: fetch once and exit |
+| `--tag` / `--tag-match` | Limit Qualys hosts by asset tag |
+| `--as-of <DATE>` | Clock end for open findings |
+| `--export <csv\|json>` | Write a new table file (never overwrites; CSV formula guard applied) |
+| `--no-fetch` | Do not fetch; fail if the bulletin data is not current |
+| `--profile`, `-v/--verbose` | As on `hosts` |
+
+`--json` and `-o` work as on other commands.
+
 ## qualys gui: terminal UI
 
 ```
@@ -408,7 +522,7 @@ The search screen has an optional TAG field under SEARCH. TAB and SHIFT+TAB move
 
 The command line equivalent is `qualys hosts --qid 900001 --tag SITE-A` or `qualys hosts --cve CVE-2099-0001 --tag SITE-A`, which already existed. When no host matches, it now names the tag.
 
-Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER opens detail; ESC goes back or cancels a lookup; `/` or S starts a new search; E then C or J exports CSV or JSON (never overwrites; formula-injection guard applied); C copies IPs through the terminal (OSC 52); F2 opens the Runbook screen; Q or Ctrl+C quits.
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER opens detail; ESC goes back or cancels a lookup; `/` or S starts a new search; E then C or J exports CSV or JSON (never overwrites; formula-injection guard applied); C copies IPs through the terminal (OSC 52); F2 opens the Runbook screen; F3 opens the AusCert screen; Q or Ctrl+C quits.
 
 ### Runbook screen
 
@@ -425,6 +539,10 @@ Press F2 on the search screen. The form has:
 | Output | Folder for the workbooks (typed, default the current folder) |
 
 The rules folder is shown read-only, with a note when built-in examples are in use. UP/DOWN moves between fields, ENTER builds. The form is validated exactly like the command line. The build runs in the background with progress lines, then shows each workbook path and any QA failure. ESC returns to search and F2 brings the same form back.
+
+### AusCert screen
+
+Press F3 on the search screen. The list reads the same local bulletin store as `qualys auscert list`, including `QUALYS_AUSCERT_HOME`. It does not fetch the RSS feed and does not call Qualys until Enter. If the store is missing or empty, the status line says to run `qualys auscert fetch`. Columns match `qualys auscert list`, newest parsed published time first. Type to filter by bulletin ID, title or CVE. Enter looks up that bulletin's CVEs in the Knowledge Base, one request per CVE, and lists QID, title, severity and the matched CVE. Cached CVEs are reused, and the status line says when those results were saved. A CVE with no Knowledge Base match is shown as a note and is cached too. R on the QID list looks that bulletin's CVEs up again and replaces the cache. Enter on a QID lists hosts with status New, Active or Re-Opened. Fixed is excluded. Host lists stay in memory only while the GUI is running, and the host screen says whether they came from the cache. R on the host screen looks that QID up again and replaces the cached hosts. The lookup runs in the background. While CVEs are checked, the progress line counts cached CVEs and looked up CVEs separately. ESC cancels a running lookup and returns one level: hosts to QIDs, QIDs to the bulletin list, bulletin list to search. CVEs that finished before a cancel or failure stay in the cache.
 
 ## qualys docs and qualys swagger
 

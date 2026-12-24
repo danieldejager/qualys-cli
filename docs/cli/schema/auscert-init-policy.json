@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "command": {
+      "type": "string"
+    },
+    "outside_policy_file": {
+      "type": "string"
+    },
+    "sla_file": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "command",
+    "outside_policy_file",
+    "sla_file"
+  ],
+  "title": "AuscertInitDoc",
+  "type": "object"
+}

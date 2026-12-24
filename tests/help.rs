@@ -32,6 +32,7 @@ const SUBCOMMANDS: &[&str] = &[
     "hosts",
     "findings",
     "runbook",
+    "auscert",
     "gui",
     "uninstall",
     "logout",
@@ -49,7 +50,7 @@ fn version_matches_the_crate() {
         out.contains(version),
         "stdout {out:?} does not contain {version}"
     );
-    assert_eq!(version, "1.3.2");
+    assert_eq!(version, "1.4.0");
 }
 
 #[test]
@@ -64,6 +65,25 @@ fn every_subcommand_help_form() {
         assert_full_help(&[c, "help"]);
         assert_full_help(&[c, "--help"]);
         assert_full_help(&["help", c]);
+    }
+}
+
+#[test]
+fn auscert_subcommand_help_forms() {
+    for c in [
+        "status",
+        "configure",
+        "fetch",
+        "agent",
+        "list",
+        "show",
+        "compare",
+        "sla",
+        "init-policy",
+    ] {
+        assert_full_help(&["auscert", c, "help"]);
+        assert_full_help(&["auscert", c, "--help"]);
+        assert_full_help(&["help", "auscert", c]);
     }
 }
 

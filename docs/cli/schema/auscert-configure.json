@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "command": {
+      "type": "string"
+    },
+    "config_file": {
+      "type": "string"
+    },
+    "database": {
+      "type": "string"
+    },
+    "interval": {
+      "type": "string"
+    },
+    "interval_seconds": {
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "rss_url": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "command",
+    "config_file",
+    "database",
+    "interval",
+    "interval_seconds",
+    "rss_url"
+  ],
+  "title": "AuscertConfigureDoc",
+  "type": "object"
+}

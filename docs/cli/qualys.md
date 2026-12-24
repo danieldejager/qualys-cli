@@ -27,6 +27,13 @@ Stdout is empty. The schema is [error](schema/error.json).
 | `qualys configure --show --json` | [configure-show](schema/configure-show.json) |
 | `qualys uninstall --json` and `qualys logout --json` | [uninstall](schema/uninstall.json) |
 | `qualys gui --json` | no success document; stderr is [error](schema/error.json) and the exit code is 2 |
+| `qualys auscert status --json` | [auscert-status](schema/auscert-status.json) |
+| `qualys auscert compare --json` | [auscert-compare](schema/auscert-compare.json) |
+| `qualys auscert sla --json` | [auscert-sla](schema/auscert-sla.json) |
+| `qualys auscert init-policy --json` | [auscert-init-policy](schema/auscert-init-policy.json) |
+| `qualys auscert configure --json` | [auscert-configure](schema/auscert-configure.json) |
+| `qualys auscert list --json` | [auscert-list](schema/auscert-list.json) |
+| `qualys auscert show --json` | [auscert-show](schema/auscert-show.json) |
 
 `--output FILE` writes that document to the file and leaves stdout empty. It implies `--json`.
 
@@ -82,6 +89,12 @@ Examples:
 
   # No picture and no colour. gui refuses this and names kb, hosts and findings
   qualys --plain hosts --qid 6600963
+
+  # Compare AusCert bulletins with Qualys assets
+  qualys auscert compare
+  qualys auscert sla
+  qualys auscert status
+  qualys auscert configure
 
   # Help for any command, either form
   qualys help hosts
@@ -420,9 +433,313 @@ Examples:
   # Summary as one JSON document, workbook path included
   qualys runbook --site SITE-A --json
 
+## `qualys auscert`
+
+Compare AusCert alerts with Qualys assets and report remediation SLA
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Examples
+
+Examples:
+  # Show the bulletin store and fetch schedule
+  qualys auscert status
+
+  # Set the agent fetch interval (default 1 hour)
+  qualys auscert configure --interval 1h
+
+  # List stored bulletins, newest first
+  qualys auscert list
+
+  # Compare stored bulletins with Qualys assets
+  qualys auscert compare
+  qualys auscert compare --bulletin ESB-2099.0001
+
+  # Remediation SLA for matched Qualys detections
+  qualys auscert sla
+
+  # Fetch the public RSS feed once
+  qualys auscert fetch
+
+  # Run the fetch agent in the foreground
+  qualys auscert agent
+
+  # Write example SLA and outside-policy files for the analyst to edit
+  qualys auscert init-policy
+
+  # Help for a subcommand
+  qualys auscert compare help
+  qualys help auscert sla
+
+## `qualys auscert status`
+
+Show bulletin count and freshness
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+| `--no-fetch` | Do not fetch. Fails if the bulletin data is not current |
+
+### Examples
+
+Examples:
+  # Show bulletin count and freshness
+  qualys auscert status
+
+  # A store outside the default auscert directory
+  qualys auscert status --database /tmp/bulletins.db
+
+  # JSON freshness document
+  qualys auscert status --json
+
+## `qualys auscert configure`
+
+Show or set the bulletin fetch schedule
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--interval <INTERVAL>` | Fetch interval, for example 1h, 30m or 3600 (default 1h) |
+
+### Examples
+
+Examples:
+  # Show the current schedule (default 1 hour)
+  qualys auscert configure
+
+  # Fetch every hour
+  qualys auscert configure --interval 1h
+
+  # Fetch every 30 minutes
+  qualys auscert configure --interval 30m
+
+  # Settings as JSON
+  qualys auscert configure --json
+
+## `qualys auscert fetch`
+
+Download the public bulletin RSS feed once
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+
+### Examples
+
+Examples:
+  # Download the public bulletin RSS feed once
+  qualys auscert fetch
+
+  # Store the feed in a chosen database
+  qualys auscert fetch --database /tmp/bulletins.db
+
+## `qualys auscert agent`
+
+Fetch bulletins on the configured schedule
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+| `--once` | Fetch once and exit |
+
+### Examples
+
+Examples:
+  # Fetch now, then again on the configured interval
+  qualys auscert agent
+
+  # Fetch once and exit
+  qualys auscert agent --once
+
+  # Use a chosen database
+  qualys auscert agent --database /tmp/bulletins.db
+
+## `qualys auscert list`
+
+List stored bulletins, newest first
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+
+### Examples
+
+Examples:
+  # Stored bulletins, newest published date first
+  qualys auscert list
+
+  # JSON list
+  qualys auscert list --json
+
+  # A store outside the default auscert directory
+  qualys auscert list --database /tmp/bulletins.db
+
+## `qualys auscert show`
+
+Show one stored bulletin
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `id <ID>` | AusCert bulletin ID, for example ESB-2099.0001 Required. |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+
+### Examples
+
+Examples:
+  # One stored bulletin, including its CVEs
+  qualys auscert show ESB-2099.0001
+
+  # JSON detail
+  qualys auscert show ESB-2099.0001 --json
+
+  # A store outside the default auscert directory
+  qualys auscert show ESB-2099.0001 --database /tmp/bulletins.db
+
+## `qualys auscert compare`
+
+Compare AusCert bulletins with Qualys assets
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+| `--policy-dir <DIR>` | Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
+| `--bulletin <ID[,ID...]>` | AusCert bulletin ID (repeatable, comma separated). Default: every stored bulletin |
+| `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated) |
+| `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
+| `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
+| `--as-of <DATE>` | Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339 |
+| `--export <csv|json>` | Write the table to a new file: csv or json |
+| `--no-fetch` | Do not fetch. Fails if the bulletin data is not current |
+| `--refresh` | Ignore the CVE cache and look the selected CVEs up again |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `-v, --verbose` | Print each request URL and form parameters (never credentials) to stderr |
+
+### Examples
+
+Examples:
+  # Compare stored bulletins with Qualys
+  qualys auscert compare
+
+  # Compare one bulletin, or several IDs
+  qualys auscert compare --bulletin ESB-2099.0001
+  qualys auscert compare --bulletin ESB-2099.0001,ESB-2099.0002
+
+  # Look the selected CVEs up again and replace the cache
+  qualys auscert compare --bulletin ESB-2099.0001 --refresh
+
+  # Limit Qualys hosts to an asset tag
+  qualys auscert compare --tag SITE-A
+
+  # JSON, or write that JSON to a file
+  qualys auscert compare --json
+  qualys auscert compare --output compare.json
+
+  # Also write a CSV table (formula cells are guarded)
+  qualys auscert compare --export csv
+
+  # Read a fixture store and do not fetch
+  qualys auscert compare --database /tmp/bulletins.db --no-fetch
+
+## `qualys auscert sla`
+
+Report remediation SLA for matched Qualys detections
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+| `--policy-dir <DIR>` | Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
+| `--bulletin <ID[,ID...]>` | AusCert bulletin ID (repeatable, comma separated). Default: every stored bulletin |
+| `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated) |
+| `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
+| `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
+| `--as-of <DATE>` | Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339 |
+| `--export <csv|json>` | Write the table to a new file: csv or json |
+| `--no-fetch` | Do not fetch. Fails if the bulletin data is not current |
+| `--refresh` | Ignore the CVE cache and look the selected CVEs up again |
+| `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
+| `-v, --verbose` | Print each request URL and form parameters (never credentials) to stderr |
+
+### Examples
+
+Examples:
+  # SLA for every matched Qualys detection
+  qualys auscert sla
+
+  # SLA for one bulletin only
+  qualys auscert sla --bulletin ESB-2099.0001
+
+  # Look the selected CVEs up again and replace the cache
+  qualys auscert sla --bulletin ESB-2099.0001 --refresh
+
+  # Measure open findings to a chosen as-of date
+  qualys auscert sla --as-of 2026-12-23
+
+  # JSON or CSV
+  qualys auscert sla --json
+  qualys auscert sla --export csv
+
+  # Policy files in a chosen folder
+  qualys auscert sla --policy-dir /tmp/auscert-policy
+
+## `qualys auscert init-policy`
+
+Write example SLA and outside-policy files
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--policy-dir <DIR>` | Folder for sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
+| `--force` | Replace existing policy files |
+
+### Examples
+
+Examples:
+  # Write sla.toml and outside-policy.toml beside config.toml
+  qualys auscert init-policy
+
+  # Replace existing example files
+  qualys auscert init-policy --force
+
+  # Paths as JSON
+  qualys auscert init-policy --json
+
 ## `qualys gui`
 
-Full-screen lookup by QID, CVE, IP, hostname or tag
+Full-screen lookup by QID, CVE, IP, hostname or tag, plus AusCert
 
 Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
 
@@ -462,12 +779,22 @@ Examples:
   # The screen is not JSON; this exits with a JSON error on stderr
   qualys gui --json
 
+  # Inside the screen, F3 opens stored AusCert bulletins. Enter looks
+  # up one bulletin. This does not fetch the RSS feed.
+
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail or finding
 detail; ESC back; / or S new search; E then C exports CSV, E then J
 exports JSON (qid-<QID>-hosts.csv or .json, or findings-<host>.csv,
 never overwrites); C copies the selected IP on a host or findings
 table, and every IP on the host detail screen, through the terminal
-(OSC 52); Q quits. Needs an interactive terminal of at least 80x24.
+(OSC 52); F2 Runbook; F3 AusCert; Q quits. Needs an interactive
+terminal of at least 80x24.
+
+F3 opens the AusCert bulletin list from the local store. It does not
+fetch until Enter on a bulletin. Type to filter. ESC goes back one
+level and cancels a running lookup. R on the QID list refreshes that
+bulletin and replaces the CVE cache. R on the host screen refreshes
+that QID. Host results stay in memory only while the GUI is running.
 
 A findings search is an IP or hostname, findings:<host>,
 findings:tag:Name, findings:tag:all:A,B, or findings:<host> tag:Name.

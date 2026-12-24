@@ -284,6 +284,163 @@ pub struct RemoveDoc {
     pub binary_hint: Option<String>,
 }
 
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertFreshDoc {
+    pub interval_seconds: u64,
+    pub last_success_at: Option<String>,
+    pub bulletins_stale: bool,
+    pub last_fetch_failed: bool,
+    pub last_error: Option<String>,
+    pub fetched: bool,
+    pub fetch_note: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertStatusDoc {
+    pub command: String,
+    pub database: String,
+    pub bulletins: i64,
+    pub freshness: AuscertFreshDoc,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertConfigureDoc {
+    pub command: String,
+    pub interval: String,
+    pub interval_seconds: u64,
+    pub database: String,
+    pub config_file: String,
+    pub rss_url: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertListRowDoc {
+    pub bulletin_id: String,
+    pub published_at: String,
+    pub title: String,
+    pub cvss_max: Option<f64>,
+    pub cve_count: usize,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertListDoc {
+    pub command: String,
+    pub database: String,
+    pub bulletins: Vec<AuscertListRowDoc>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertShowDoc {
+    pub command: String,
+    pub bulletin_id: String,
+    pub title: String,
+    pub published_at: String,
+    pub link: String,
+    pub product: String,
+    pub publisher: String,
+    pub operating_system: String,
+    pub resolution: String,
+    pub cvss_max: Option<f64>,
+    pub cves: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertInitDoc {
+    pub command: String,
+    pub sla_file: String,
+    pub outside_policy_file: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertCompareRowDoc {
+    pub alert_kind: String,
+    pub alert_id: String,
+    pub alert_title: String,
+    pub match_kind: String,
+    pub host_name: String,
+    pub host_ip: String,
+    pub host_id: String,
+    pub qid: String,
+    pub title: String,
+    pub qualys_severity: String,
+    pub patchable: String,
+    pub status: String,
+    pub cves: String,
+    pub first_found: String,
+    pub last_fixed: String,
+    pub note: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertCompareDoc {
+    pub command: String,
+    pub database: String,
+    pub selected_bulletins: Vec<String>,
+    pub freshness: AuscertFreshDoc,
+    pub notes: Vec<String>,
+    pub truncated: Option<String>,
+    pub export_path: Option<String>,
+    pub rows: Vec<AuscertCompareRowDoc>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertSlaRowDoc {
+    pub host_name: String,
+    pub host_ip: String,
+    pub host_id: String,
+    pub qid: String,
+    pub title: String,
+    pub qualys_severity: String,
+    pub patchable: String,
+    pub outside_policy: bool,
+    pub status: String,
+    pub first_found: String,
+    pub last_fixed: String,
+    pub clock_end: String,
+    pub elapsed_days: Option<i64>,
+    pub sla_class: String,
+    pub sla_days: Option<u32>,
+    pub verdict: String,
+    pub alerts: String,
+    pub cves: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertPolicyDoc {
+    pub sla_file: String,
+    pub outside_policy_file: String,
+    pub severity_5_outside_policy_days: Option<u32>,
+    pub severity_5_patchable_days: Option<u32>,
+    pub severity_4_days: Option<u32>,
+    pub severity_3_days: Option<u32>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertSlaDoc {
+    pub command: String,
+    pub database: String,
+    pub selected_bulletins: Vec<String>,
+    pub as_of: String,
+    pub freshness: AuscertFreshDoc,
+    pub policy: AuscertPolicyDoc,
+    pub notes: Vec<String>,
+    pub truncated: Option<String>,
+    pub export_path: Option<String>,
+    pub rows: Vec<AuscertSlaRowDoc>,
+}
+
 pub fn schemas() -> Vec<(&'static str, Value)> {
     vec![
         ("error", schema::<ErrorDoc>()),
@@ -296,6 +453,13 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
         ("hosts-status", schema::<TrendDoc>()),
         ("uninstall", schema::<RemoveDoc>()),
         ("runbook", schema::<crate::runbook::RunbookDoc>()),
+        ("auscert-status", schema::<AuscertStatusDoc>()),
+        ("auscert-configure", schema::<AuscertConfigureDoc>()),
+        ("auscert-list", schema::<AuscertListDoc>()),
+        ("auscert-show", schema::<AuscertShowDoc>()),
+        ("auscert-compare", schema::<AuscertCompareDoc>()),
+        ("auscert-sla", schema::<AuscertSlaDoc>()),
+        ("auscert-init-policy", schema::<AuscertInitDoc>()),
     ]
 }
 
