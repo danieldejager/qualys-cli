@@ -141,7 +141,7 @@ The password is stored only in the OS secret store, service `qualys-cli`, accoun
 | `qualys findings` | List open findings for a host or an asset tag |
 | `qualys runbook` | Build a patch remediation workbook (Excel) for a site or asset tags |
 | `qualys auscert` | Collect AusCert bulletins, compare them with Qualys assets, and report remediation SLA |
-| `qualys gui` | Full-screen lookup by QID, CVE, IP, hostname or tag, plus the Runbook screen |
+| `qualys gui` | Full-screen lookup by QID, CVE, IP, hostname or tag, plus the Runbook and AusCert screens |
 | `qualys uninstall` | Remove stored credentials, config and cache from this computer |
 | `qualys logout` | Remove only the stored credentials (keeps config and cache) |
 | `qualys docs api` / `qualys docs cli` | Write the offline API page or the CLI reference and open it |
@@ -519,7 +519,7 @@ The search screen has an optional TAG field under SEARCH. TAB and SHIFT+TAB move
 
 The command line equivalent is `qualys hosts --qid 900001 --tag SITE-A` or `qualys hosts --cve CVE-2099-0001 --tag SITE-A`, which already existed. When no host matches, it now names the tag.
 
-Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER opens detail; ESC goes back or cancels a lookup; `/` or S starts a new search; E then C or J exports CSV or JSON (never overwrites; formula-injection guard applied); C copies IPs through the terminal (OSC 52); F2 opens the Runbook screen; Q or Ctrl+C quits.
+Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER opens detail; ESC goes back or cancels a lookup; `/` or S starts a new search; E then C or J exports CSV or JSON (never overwrites; formula-injection guard applied); C copies IPs through the terminal (OSC 52); F2 opens the Runbook screen; F3 opens the AusCert screen; Q or Ctrl+C quits.
 
 ### Runbook screen
 
@@ -536,6 +536,10 @@ Press F2 on the search screen. The form has:
 | Output | Folder for the workbooks (typed, default the current folder) |
 
 The rules folder is shown read-only, with a note when built-in examples are in use. UP/DOWN moves between fields, ENTER builds. The form is validated exactly like the command line. The build runs in the background with progress lines, then shows each workbook path and any QA failure. ESC returns to search and F2 brings the same form back.
+
+### AusCert screen
+
+Press F3 on the search screen. The list reads the same local bulletin store as `qualys auscert list`, including `QUALYS_AUSCERT_HOME`. It does not fetch the RSS feed and does not call Qualys until Enter. If the store is missing or empty, the status line says to run `qualys auscert fetch`. Columns match `qualys auscert list`, newest parsed published time first. Type to filter by bulletin ID, title or CVE. Enter looks up that bulletin's CVEs in the Knowledge Base, one request per CVE, and lists QID, title, severity and the matched CVE. A CVE with no Knowledge Base match is shown as a note. Enter on a QID lists hosts with status New, Active or Re-Opened. Fixed is excluded. The lookup runs in the background and shows CVEs done out of the total. ESC cancels a running lookup and returns one level: hosts to QIDs, QIDs to the bulletin list, bulletin list to search.
 
 ## qualys docs and qualys swagger
 

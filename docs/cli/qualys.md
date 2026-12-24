@@ -731,7 +731,7 @@ Examples:
 
 ## `qualys gui`
 
-Full-screen lookup by QID, CVE, IP, hostname or tag
+Full-screen lookup by QID, CVE, IP, hostname or tag, plus AusCert
 
 Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
 
@@ -771,12 +771,20 @@ Examples:
   # The screen is not JSON; this exits with a JSON error on stderr
   qualys gui --json
 
+  # Inside the screen, F3 opens stored AusCert bulletins. Enter looks
+  # up one bulletin. This does not fetch the RSS feed.
+
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail or finding
 detail; ESC back; / or S new search; E then C exports CSV, E then J
 exports JSON (qid-<QID>-hosts.csv or .json, or findings-<host>.csv,
 never overwrites); C copies the selected IP on a host or findings
 table, and every IP on the host detail screen, through the terminal
-(OSC 52); Q quits. Needs an interactive terminal of at least 80x24.
+(OSC 52); F2 Runbook; F3 AusCert; Q quits. Needs an interactive
+terminal of at least 80x24.
+
+F3 opens the AusCert bulletin list from the local store. It does not
+fetch until Enter on a bulletin. Type to filter. ESC goes back one
+level and cancels a running lookup.
 
 A findings search is an IP or hostname, findings:<host>,
 findings:tag:Name, findings:tag:all:A,B, or findings:<host> tag:Name.

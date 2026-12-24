@@ -1113,6 +1113,53 @@ fn sla_doc(
     }
 }
 
+/// Bulletin fields the GUI list shows. Same columns as `qualys auscert list`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListedBulletin {
+    pub bulletin_id: String,
+    pub published_at: String,
+    pub title: String,
+    pub cvss_max: Option<f64>,
+    pub cve_names: Vec<String>,
+}
+
+impl From<db::Bulletin> for ListedBulletin {
+    fn from(b: db::Bulletin) -> Self {
+        Self {
+            bulletin_id: b.bulletin_id,
+            published_at: b.published_at,
+            title: b.title,
+            cvss_max: b.cvss_max,
+            cve_names: b.cve_names,
+        }
+    }
+}
+
+/// Read the local bulletin store only. Does not fetch the RSS feed and does
+/// not call Qualys. Newest parsed published time first.
+pub fn list_stored_bulletins() -> Result<Vec<ListedBulletin>, String> {
+    let config_path = crate::config::default_config_path()?;
+    let env = |k: &str| std::env::var(k).ok();
+    let db_path = paths::resolve_database(None, &config_path, &env);
+    list_stored_bulletins_at(&db_path)
+}
+
+pub fn list_stored_bulletins_at(db_path: &Path) -> Result<Vec<ListedBulletin>, String> {
+    if !db_path.is_file() {
+        return Err(format!(
+            "No bulletin store at {}. Run qualys auscert fetch.",
+            db_path.display()
+        ));
+    }
+    let store = db::Store::open(db_path)?;
+    let mut rows = store.bulletins()?;
+    if rows.is_empty() {
+        return Err("The bulletin store is empty. Run qualys auscert fetch.".into());
+    }
+    dates::sort_newest_first(&mut rows);
+    Ok(rows.into_iter().map(ListedBulletin::from).collect())
+}
+
 /// Test helper: store one RSS body without going through the CLI.
 #[cfg(test)]
 pub fn store_rss_for_test(db_path: &Path, body: &str, now_unix: i64) -> Result<String, String> {
@@ -1122,3 +1169,43 @@ pub fn store_rss_for_test(db_path: &Path, body: &str, now_unix: i64) -> Result<S
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod gui_list_tests {
+    use super::*;
+
+    const FEED: &str = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel>
+<item>
+  <title>ESB-2099.0001 Older bulletin</title>
+  <link>https://example.invalid/bulletins/ESB-2099.0001/</link>
+  <guid>https://example.invalid/bulletins/ESB-2099.0001/</guid>
+  <pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate>
+  <description>CVE Names: CVE-2099-0001
+</description>
+</item>
+<item>
+  <title>ESB-2099.0002 Newer bulletin</title>
+  <link>https://example.invalid/bulletins/ESB-2099.0002/</link>
+  <guid>https://example.invalid/bulletins/ESB-2099.0002/</guid>
+  <pubDate>Wed, 23 Dec 2026 00:31:08 +0000</pubDate>
+  <description>CVE Names: CVE-2099-0002
+</description>
+</item>
+</channel></rss>"#;
+
+    #[test]
+    fn list_loads_from_store_without_fetching() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("bulletins.db");
+        let missing = list_stored_bulletins_at(&db).unwrap_err();
+        assert!(missing.contains("qualys auscert fetch"), "{missing}");
+        assert!(!db.exists());
+        let now = crate::trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+        store_rss_for_test(&db, FEED, now).unwrap();
+        let rows = list_stored_bulletins_at(&db).unwrap();
+        let ids: Vec<_> = rows.iter().map(|b| b.bulletin_id.as_str()).collect();
+        assert_eq!(ids, ["ESB-2099.0002", "ESB-2099.0001"]);
+        assert_eq!(rows[0].cve_names, ["CVE-2099-0002"]);
+    }
+}

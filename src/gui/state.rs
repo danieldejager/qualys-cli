@@ -3,9 +3,13 @@
 //! is returned as an [`Action`]. No terminal or network access here, so the
 //! whole state machine is unit tested without a terminal.
 
+use crate::auscert::ListedBulletin;
+use crate::gui::auscert::{bulletin_matches, unmatched_note, BulletinLookup, QidRow};
 use crate::hosts::Host;
 use crate::kb::Vuln;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// Longest search input. A findings search is a host plus an optional tag list.
 pub const MAX_INPUT: usize = 128;
@@ -274,6 +278,9 @@ pub enum Screen {
     Findings,
     FindingDetail,
     Runbook,
+    AuscertList,
+    AuscertQids,
+    AuscertHosts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +311,30 @@ pub enum Action {
     /// Text for an OSC 52 copy. The host table copies the selected IP.
     /// Host detail copies every IP, one per line.
     Copy(String),
+    /// F3: read the local bulletin store, then call open_auscert.
+    OpenAuscert,
+    /// Look up one bulletin's CVEs in the Knowledge Base.
+    AuscertKb {
+        id: u64,
+        bulletin_id: String,
+        cves: Vec<String>,
+    },
+    /// Hosts with an open detection for one QID.
+    AuscertHosts {
+        id: u64,
+        qid: u64,
+    },
+}
+
+/// Result of a background AusCert lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuscertLoaded {
+    Qids(BulletinLookup),
+    Hosts {
+        qid: String,
+        hosts: Vec<Host>,
+        truncated: Option<String>,
+    },
 }
 
 /// Result of a background request.
@@ -378,6 +409,22 @@ pub struct App {
     pub choosing_export: bool,
     /// Runbook screen form, kept so ESC and F2 return to the same values.
     pub runbook: Option<crate::gui::runbook::Form>,
+    /// Bulletins loaded from the local store, newest first.
+    pub auscert_all: Vec<ListedBulletin>,
+    /// Filter typed on the AusCert list.
+    pub auscert_filter: String,
+    /// Indexes into `auscert_all` that match the filter.
+    pub auscert_view: Vec<usize>,
+    pub auscert_sel: usize,
+    pub auscert_bulletin: Option<ListedBulletin>,
+    pub auscert_qids: Vec<QidRow>,
+    pub auscert_qid_sel: usize,
+    pub auscert_unmatched: Vec<String>,
+    pub auscert_qid: Option<String>,
+    pub auscert_hosts: Vec<Host>,
+    pub auscert_host_sel: usize,
+    /// Set when Esc cancels an AusCert lookup.
+    pub auscert_cancel: Arc<AtomicBool>,
 }
 
 impl Default for App {
@@ -423,6 +470,18 @@ impl App {
             page_rows: 8,
             choosing_export: false,
             runbook: None,
+            auscert_all: Vec::new(),
+            auscert_filter: String::new(),
+            auscert_view: Vec::new(),
+            auscert_sel: 0,
+            auscert_bulletin: None,
+            auscert_qids: Vec::new(),
+            auscert_qid_sel: 0,
+            auscert_unmatched: Vec::new(),
+            auscert_qid: None,
+            auscert_hosts: Vec::new(),
+            auscert_host_sel: 0,
+            auscert_cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -532,6 +591,13 @@ impl App {
             // Text fields on this screen accept Q, so it handles Q itself.
             return self.key_runbook(k.code);
         }
+        if matches!(
+            self.screen,
+            Screen::AuscertList | Screen::AuscertQids | Screen::AuscertHosts
+        ) {
+            // The list search box accepts Q, so that screen handles Q itself.
+            return self.key_auscert(k.code);
+        }
         if let KeyCode::Char('q') | KeyCode::Char('Q') = k.code {
             return Action::Quit;
         }
@@ -546,6 +612,7 @@ impl App {
             Screen::Findings => self.key_findings(k.code),
             Screen::FindingDetail => self.key_finding(k.code),
             Screen::Runbook => Action::None,
+            Screen::AuscertList | Screen::AuscertQids | Screen::AuscertHosts => Action::None,
         }
     }
 
@@ -591,6 +658,286 @@ impl App {
                 self.status = "Building the runbook...".into();
                 self.status_kind = StatusKind::Loading;
                 Action::Runbook(job)
+            }
+        }
+    }
+
+    /// Show the AusCert bulletin list from the local store.
+    pub fn open_auscert(&mut self, loaded: Result<Vec<ListedBulletin>, String>) {
+        self.pending = None;
+        self.auscert_cancel.store(false, Ordering::Relaxed);
+        self.auscert_filter.clear();
+        self.auscert_sel = 0;
+        self.auscert_bulletin = None;
+        self.auscert_qids.clear();
+        self.auscert_unmatched.clear();
+        self.auscert_qid = None;
+        self.auscert_hosts.clear();
+        self.note = None;
+        self.screen = Screen::AuscertList;
+        match loaded {
+            Ok(rows) => {
+                self.auscert_all = rows;
+                self.apply_auscert_filter();
+                self.info(
+                    "Type to filter by bulletin ID, title or CVE. ENTER looks up the bulletin",
+                );
+            }
+            Err(e) => {
+                self.auscert_all.clear();
+                self.auscert_view.clear();
+                self.error(e);
+            }
+        }
+    }
+
+    fn apply_auscert_filter(&mut self) {
+        self.auscert_view = self
+            .auscert_all
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| {
+                bulletin_matches(&b.bulletin_id, &b.title, &b.cve_names, &self.auscert_filter)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if self.auscert_sel >= self.auscert_view.len() {
+            self.auscert_sel = self.auscert_view.len().saturating_sub(1);
+        }
+    }
+
+    pub fn auscert_visible(&self) -> Vec<&ListedBulletin> {
+        self.auscert_view
+            .iter()
+            .filter_map(|i| self.auscert_all.get(*i))
+            .collect()
+    }
+
+    fn cancel_auscert(&mut self) {
+        self.auscert_cancel.store(true, Ordering::Relaxed);
+        self.pending = None;
+        self.info("Cancelled");
+    }
+
+    fn start_auscert(&mut self, action: Action) -> Action {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.pending = Some(id);
+        self.auscert_cancel.store(false, Ordering::Relaxed);
+        self.status_kind = StatusKind::Loading;
+        match action {
+            Action::AuscertKb {
+                bulletin_id, cves, ..
+            } => {
+                self.auscert_qids.clear();
+                self.auscert_unmatched.clear();
+                self.auscert_hosts.clear();
+                self.status = format!(
+                    "Looking up {} CVEs for {bulletin_id}: 0 of {}",
+                    cves.len(),
+                    cves.len()
+                );
+                Action::AuscertKb {
+                    id,
+                    bulletin_id,
+                    cves,
+                }
+            }
+            Action::AuscertHosts { qid, .. } => {
+                self.auscert_hosts.clear();
+                self.status = format!("Loading hosts for QID {qid}...");
+                Action::AuscertHosts { id, qid }
+            }
+            other => other,
+        }
+    }
+
+    /// Progress from a running bulletin lookup. Ignored after cancel.
+    pub fn auscert_progress(&mut self, id: u64, done: usize, total: usize) {
+        if self.pending != Some(id) {
+            return;
+        }
+        let bulletin = self
+            .auscert_bulletin
+            .as_ref()
+            .map(|b| b.bulletin_id.as_str())
+            .unwrap_or("bulletin");
+        self.status = format!("Looking up CVEs for {bulletin}: {done} of {total}");
+        self.status_kind = StatusKind::Loading;
+    }
+
+    /// Apply a finished AusCert lookup. Stale or cancelled replies are ignored.
+    pub fn on_auscert_loaded(&mut self, id: u64, result: Result<AuscertLoaded, String>) {
+        if self.pending != Some(id) {
+            return;
+        }
+        self.pending = None;
+        match result {
+            Err(e) if e == "Cancelled" => self.info("Cancelled"),
+            Err(e) => self.error(e),
+            Ok(AuscertLoaded::Qids(found)) => {
+                self.auscert_qids = found.rows;
+                self.auscert_unmatched = found.unmatched;
+                self.auscert_qid_sel = 0;
+                self.note = unmatched_note(&self.auscert_unmatched);
+                self.screen = Screen::AuscertQids;
+                let n = self.auscert_qids.len();
+                if n == 0 {
+                    self.info(format!(
+                        "{}: no QID in the Knowledge Base",
+                        found.bulletin_id
+                    ));
+                } else {
+                    self.info(format!("{n} QID row(s) for {}", found.bulletin_id));
+                }
+            }
+            Ok(AuscertLoaded::Hosts {
+                qid,
+                hosts,
+                truncated,
+            }) => {
+                self.auscert_qid = Some(qid.clone());
+                self.auscert_hosts = hosts;
+                self.auscert_host_sel = 0;
+                self.screen = Screen::AuscertHosts;
+                match (truncated, self.auscert_hosts.len()) {
+                    (Some(t), n) => self.info(format!("{n} hosts loaded, TRUNCATED: {t}")),
+                    (None, 0) => {
+                        self.info(format!("No hosts with an open detection for QID {qid}"))
+                    }
+                    (None, n) => self.info(format!("{n} hosts loaded")),
+                }
+            }
+        }
+    }
+
+    fn key_auscert(&mut self, code: KeyCode) -> Action {
+        match self.screen {
+            Screen::AuscertList => self.key_auscert_list(code),
+            Screen::AuscertQids => self.key_auscert_qids(code),
+            Screen::AuscertHosts => self.key_auscert_hosts(code),
+            _ => Action::None,
+        }
+    }
+
+    fn key_auscert_list(&mut self, code: KeyCode) -> Action {
+        match code {
+            KeyCode::Esc => {
+                if self.loading() {
+                    self.cancel_auscert();
+                } else if !self.auscert_filter.is_empty() {
+                    self.auscert_filter.clear();
+                    self.auscert_sel = 0;
+                    self.apply_auscert_filter();
+                    self.info(
+                        "Type to filter by bulletin ID, title or CVE. ENTER looks up the bulletin",
+                    );
+                } else {
+                    self.new_search();
+                }
+                Action::None
+            }
+            KeyCode::Enter if !self.loading() => {
+                let Some(b) = self
+                    .auscert_view
+                    .get(self.auscert_sel)
+                    .and_then(|i| self.auscert_all.get(*i))
+                    .cloned()
+                else {
+                    return Action::None;
+                };
+                if b.cve_names.is_empty() {
+                    self.error(format!("{} has no CVE names", b.bulletin_id));
+                    return Action::None;
+                }
+                self.auscert_bulletin = Some(b.clone());
+                self.start_auscert(Action::AuscertKb {
+                    id: 0,
+                    bulletin_id: b.bulletin_id,
+                    cves: b.cve_names,
+                })
+            }
+            KeyCode::Backspace if !self.loading() => {
+                self.auscert_filter.pop();
+                self.auscert_sel = 0;
+                self.apply_auscert_filter();
+                Action::None
+            }
+            KeyCode::Char(c) if !self.loading() => {
+                if !c.is_control() && self.auscert_filter.len() < MAX_INPUT {
+                    self.auscert_filter.push(c);
+                    self.auscert_sel = 0;
+                    self.apply_auscert_filter();
+                }
+                Action::None
+            }
+            c => {
+                self.auscert_sel =
+                    move_sel(self.auscert_sel, self.auscert_view.len(), self.page_rows, c);
+                Action::None
+            }
+        }
+    }
+
+    fn key_auscert_qids(&mut self, code: KeyCode) -> Action {
+        match code {
+            KeyCode::Char('q') | KeyCode::Char('Q') => Action::Quit,
+            KeyCode::Esc => {
+                if self.loading() {
+                    self.cancel_auscert();
+                } else {
+                    self.screen = Screen::AuscertList;
+                    self.note = None;
+                    self.info(
+                        "Type to filter by bulletin ID, title or CVE. ENTER looks up the bulletin",
+                    );
+                }
+                Action::None
+            }
+            KeyCode::Enter if !self.loading() => {
+                let Some(row) = self.auscert_qids.get(self.auscert_qid_sel) else {
+                    return Action::None;
+                };
+                match row.qid.parse::<u64>() {
+                    Ok(qid) => self.start_auscert(Action::AuscertHosts { id: 0, qid }),
+                    Err(_) => {
+                        self.error(format!("invalid QID in response: '{}'", row.qid));
+                        Action::None
+                    }
+                }
+            }
+            c => {
+                self.auscert_qid_sel = move_sel(
+                    self.auscert_qid_sel,
+                    self.auscert_qids.len(),
+                    self.page_rows,
+                    c,
+                );
+                Action::None
+            }
+        }
+    }
+
+    fn key_auscert_hosts(&mut self, code: KeyCode) -> Action {
+        match code {
+            KeyCode::Char('q') | KeyCode::Char('Q') => Action::Quit,
+            KeyCode::Esc => {
+                if self.loading() {
+                    self.cancel_auscert();
+                } else {
+                    self.screen = Screen::AuscertQids;
+                    self.info("");
+                }
+                Action::None
+            }
+            c => {
+                self.auscert_host_sel = move_sel(
+                    self.auscert_host_sel,
+                    self.auscert_hosts.len(),
+                    self.page_rows,
+                    c,
+                );
+                Action::None
             }
         }
     }
@@ -643,6 +990,7 @@ impl App {
     fn key_search(&mut self, code: KeyCode) -> Action {
         match code {
             KeyCode::F(2) if !self.loading() => Action::OpenRunbook,
+            KeyCode::F(3) if !self.loading() => Action::OpenAuscert,
             KeyCode::Tab | KeyCode::BackTab => {
                 self.tag_focus = !self.tag_focus;
                 Action::None
@@ -1714,5 +2062,142 @@ mod tests {
             "{}",
             a.status
         );
+    }
+
+    fn listed(id: &str, title: &str, cve: &str, date: &str) -> ListedBulletin {
+        ListedBulletin {
+            bulletin_id: id.into(),
+            published_at: date.into(),
+            title: title.into(),
+            cvss_max: Some(7.5),
+            cve_names: vec![cve.into()],
+        }
+    }
+
+    #[test]
+    fn auscert_list_filter_navigation_and_esc() {
+        let mut a = App::new();
+        assert_eq!(a.on_key(key(KeyCode::F(3))), Action::OpenAuscert);
+        a.open_auscert(Ok(vec![
+            listed(
+                "ESB-2099.0002",
+                "Newer bulletin",
+                "CVE-2099-0002",
+                "Wed, 23 Dec 2026 00:31:08 +0000",
+            ),
+            listed(
+                "ESB-2099.0001",
+                "Older bulletin",
+                "CVE-2099-0001",
+                "Tue, 01 Dec 2026 00:00:00 +0000",
+            ),
+        ]));
+        assert_eq!(a.screen, Screen::AuscertList);
+        assert_eq!(a.auscert_visible()[0].bulletin_id, "ESB-2099.0002");
+        typ(&mut a, "0001");
+        assert_eq!(a.auscert_view.len(), 1);
+        assert_eq!(a.auscert_visible()[0].bulletin_id, "ESB-2099.0001");
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::AuscertList);
+        assert!(a.auscert_filter.is_empty());
+        assert_eq!(a.auscert_view.len(), 2);
+        a.on_key(key(KeyCode::Down));
+        assert_eq!(a.auscert_sel, 1);
+        let Action::AuscertKb {
+            id,
+            bulletin_id,
+            cves,
+        } = a.on_key(key(KeyCode::Enter))
+        else {
+            panic!()
+        };
+        assert_eq!(bulletin_id, "ESB-2099.0001");
+        assert_eq!(cves, ["CVE-2099-0001"]);
+        a.on_auscert_loaded(
+            id,
+            Ok(AuscertLoaded::Qids(BulletinLookup {
+                bulletin_id: bulletin_id.clone(),
+                rows: vec![QidRow {
+                    qid: "900001".into(),
+                    title: "Synthetic Example".into(),
+                    severity: "4".into(),
+                    cve: "CVE-2099-0001".into(),
+                }],
+                unmatched: vec!["CVE-2099-0099".into()],
+            })),
+        );
+        assert_eq!(a.screen, Screen::AuscertQids);
+        assert_eq!(
+            a.note.as_deref(),
+            Some("No Knowledge Base match: CVE-2099-0099")
+        );
+        let Action::AuscertHosts { id, qid } = a.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        assert_eq!(qid, 900001);
+        a.on_auscert_loaded(
+            id,
+            Ok(AuscertLoaded::Hosts {
+                qid: "900001".into(),
+                hosts: vec![host("192.0.2.10")],
+                truncated: None,
+            }),
+        );
+        assert_eq!(a.screen, Screen::AuscertHosts);
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::AuscertQids);
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::AuscertList);
+        a.on_key(key(KeyCode::Esc));
+        assert_eq!(a.screen, Screen::Search);
+    }
+
+    #[test]
+    fn auscert_cancel_ignores_late_results() {
+        let mut a = App::new();
+        a.open_auscert(Ok(vec![listed(
+            "ESB-2099.0001",
+            "Older bulletin",
+            "CVE-2099-0001",
+            "Tue, 01 Dec 2026 00:00:00 +0000",
+        )]));
+        let Action::AuscertKb { id, .. } = a.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        a.auscert_progress(id, 1, 2);
+        assert!(a.status.contains("1 of 2"), "{}", a.status);
+        a.on_key(key(KeyCode::Esc));
+        assert!(!a.loading());
+        assert!(a.auscert_cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(a.screen, Screen::AuscertList);
+        assert_eq!(a.status, "Cancelled");
+        a.on_auscert_loaded(
+            id,
+            Ok(AuscertLoaded::Qids(BulletinLookup {
+                bulletin_id: "ESB-2099.0001".into(),
+                rows: vec![QidRow {
+                    qid: "900001".into(),
+                    title: "Synthetic Example".into(),
+                    severity: "4".into(),
+                    cve: "CVE-2099-0001".into(),
+                }],
+                unmatched: vec![],
+            })),
+        );
+        assert_eq!(a.screen, Screen::AuscertList);
+        assert!(a.auscert_qids.is_empty());
+        a.auscert_progress(id, 2, 2);
+        assert_eq!(a.status, "Cancelled");
+    }
+
+    #[test]
+    fn auscert_missing_store_shows_fetch_hint() {
+        let mut a = App::new();
+        a.open_auscert(Err(
+            "No bulletin store at /tmp/missing.db. Run qualys auscert fetch.".into(),
+        ));
+        assert_eq!(a.screen, Screen::AuscertList);
+        assert_eq!(a.status_kind, StatusKind::Error);
+        assert!(a.status.contains("qualys auscert fetch"), "{}", a.status);
     }
 }

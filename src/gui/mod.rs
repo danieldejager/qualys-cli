@@ -16,6 +16,7 @@
 //! Endpoint to Gather QID details", sample `action=list&cve=CVE-1999-0527`);
 //! it lists the QIDs that exactly match the CVE.
 
+pub mod auscert;
 pub mod csv;
 pub mod runbook;
 pub mod state;
@@ -28,7 +29,7 @@ use crate::hosts::{self, Collected};
 use crate::kb::{self, Fetcher};
 use crate::secrets::KeyringStore;
 use ratatui::crossterm::event::{self, Event};
-use state::{Action, App, Loaded, Query};
+use state::{Action, App, AuscertLoaded, Loaded, Query};
 use std::io::IsTerminal;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -232,6 +233,61 @@ enum RunbookMsg {
     Done(Result<Vec<String>, String>),
 }
 
+enum AuscertMsg {
+    Progress { id: u64, done: usize, total: usize },
+    Done(u64, Result<AuscertLoaded, String>),
+}
+
+fn auscert_kb_live(
+    profile: Option<&str>,
+    bulletin_id: &str,
+    cves: &[String],
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<AuscertLoaded, String> {
+    let config_path = config::default_config_path()?;
+    let env = |k: &str| std::env::var(k).ok();
+    let (settings, username, password) =
+        kb::credentials(profile, &config_path, &env, &KeyringStore)?;
+    let kb_fetch = |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, f)
+    };
+    let found = auscert::lookup_bulletin(
+        &kb_fetch,
+        &auscert::BulletinJob {
+            settings: &settings,
+            username: &username,
+            password: &password,
+            bulletin_id,
+            cves,
+            cancel,
+        },
+        progress,
+    )?;
+    Ok(AuscertLoaded::Qids(found))
+}
+
+fn auscert_hosts_live(
+    profile: Option<&str>,
+    qid: u64,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<AuscertLoaded, String> {
+    let config_path = config::default_config_path()?;
+    let env = |k: &str| std::env::var(k).ok();
+    let (settings, username, password) =
+        kb::credentials(profile, &config_path, &env, &KeyringStore)?;
+    let det_fetch = |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
+        conntest::post_form_to(&s.url, DETECTION_PATH, s, u, p, f)
+    };
+    let (hosts, truncated) =
+        auscert::lookup_hosts(&det_fetch, &settings, &username, &password, qid, cancel)?;
+    Ok(AuscertLoaded::Hosts {
+        qid: qid.to_string(),
+        hosts,
+        truncated,
+    })
+}
+
 /// Read sites.toml and the rule files for the Runbook screen.
 fn runbook_setup() -> runbook::Setup {
     let cwd = std::env::current_dir()
@@ -308,6 +364,7 @@ pub fn run(args: &Args) -> Result<(), String> {
     let mut app = App::new();
     let (tx, rx) = mpsc::channel::<(u64, Result<Loaded, String>)>();
     let (rtx, rrx) = mpsc::channel::<RunbookMsg>();
+    let (atx, arx) = mpsc::channel::<AuscertMsg>();
     let mut noted_banner = false;
     loop {
         if args.show_banner && !noted_banner {
@@ -341,6 +398,12 @@ pub fn run(args: &Args) -> Result<(), String> {
                 RunbookMsg::Done(r) => app.runbook_done(r),
             }
         }
+        while let Ok(m) = arx.try_recv() {
+            match m {
+                AuscertMsg::Progress { id, done, total } => app.auscert_progress(id, done, total),
+                AuscertMsg::Done(id, result) => app.on_auscert_loaded(id, result),
+            }
+        }
         match action {
             Action::None => {}
             Action::Quit => return Ok(()),
@@ -353,6 +416,39 @@ pub fn run(args: &Args) -> Result<(), String> {
                 });
             }
             Action::OpenRunbook => app.open_runbook(runbook_setup()),
+            Action::OpenAuscert => app.open_auscert(crate::auscert::list_stored_bulletins()),
+            Action::AuscertKb {
+                id,
+                bulletin_id,
+                cves,
+            } => {
+                let atx = atx.clone();
+                let profile = args.profile.clone();
+                let cancel = app.auscert_cancel.clone();
+                std::thread::spawn(move || {
+                    let ptx = atx.clone();
+                    let mut progress = |done: usize, total: usize| {
+                        let _ = ptx.send(AuscertMsg::Progress { id, done, total });
+                    };
+                    let r = auscert_kb_live(
+                        profile.as_deref(),
+                        &bulletin_id,
+                        &cves,
+                        &cancel,
+                        &mut progress,
+                    );
+                    let _ = atx.send(AuscertMsg::Done(id, r));
+                });
+            }
+            Action::AuscertHosts { id, qid } => {
+                let atx = atx.clone();
+                let profile = args.profile.clone();
+                let cancel = app.auscert_cancel.clone();
+                std::thread::spawn(move || {
+                    let r = auscert_hosts_live(profile.as_deref(), qid, &cancel);
+                    let _ = atx.send(AuscertMsg::Done(id, r));
+                });
+            }
             Action::Runbook(job) => {
                 let rtx = rtx.clone();
                 std::thread::spawn(move || {
