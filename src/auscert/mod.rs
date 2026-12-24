@@ -11,6 +11,7 @@ mod compare;
 mod dates;
 mod db;
 mod fresh;
+pub(crate) mod kbcache;
 mod paths;
 mod policy;
 mod rss;
@@ -47,6 +48,8 @@ pub struct CompareArgs {
     pub as_of: Option<String>,
     /// AusCert bulletin IDs. Empty means every stored bulletin.
     pub bulletins: Vec<String>,
+    /// Ignore the CVE cache and look the selected CVEs up again.
+    pub refresh: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -405,6 +408,9 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
         policy: &policy,
         as_of_unix,
         as_of_text: &as_of_text,
+        db_path: &db_path,
+        refresh: args.refresh,
+        saved_at: &format_unix(ctx.now_unix),
     })?;
 
     let export_path = maybe_export(args.common.export.as_deref(), sla_only, &result)?;
@@ -1137,10 +1143,18 @@ impl From<db::Bulletin> for ListedBulletin {
 
 /// Read the local bulletin store only. Does not fetch the RSS feed and does
 /// not call Qualys. Newest parsed published time first.
-pub fn list_stored_bulletins() -> Result<Vec<ListedBulletin>, String> {
+pub fn gui_database_path() -> Result<PathBuf, String> {
     let config_path = crate::config::default_config_path()?;
     let env = |k: &str| std::env::var(k).ok();
-    let db_path = paths::resolve_database(None, &config_path, &env);
+    Ok(paths::resolve_database(None, &config_path, &env))
+}
+
+pub fn cache_saved_at() -> String {
+    format_unix(crate::trend::now_unix())
+}
+
+pub fn list_stored_bulletins() -> Result<Vec<ListedBulletin>, String> {
+    let db_path = gui_database_path()?;
     list_stored_bulletins_at(&db_path)
 }
 

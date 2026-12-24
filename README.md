@@ -450,6 +450,8 @@ When `status`, `compare` or `sla` runs, the store is stale if it has never been 
 
 `--bulletin` on `compare` and `sla` selects one or more bulletin IDs, repeatable or comma separated. Only those bulletins are compared, so only their CVEs are looked up. Without `--bulletin`, every stored bulletin is compared. An unknown ID is an error that names the ID. Matching is by bulletin ID, not by list position. IDs are matched without regard to case. Stored IDs are the ESB or ASB identifiers from the feed.
 
+Each CVE to QID result is cached by CVE, including CVEs with no Knowledge Base match. The cache is kept in the bulletin store and stays until you refresh. `--refresh` on `compare` and `sla` ignores the cache for the CVEs in that run and replaces those entries. Host lists are looked up fresh every time.
+
 Bulletins have CVE names and no host. Each CVE is resolved to QIDs with the Knowledge Base (`cve=`), then Host List Detection is called for those QIDs with status New, Active, Re-Opened and Fixed. A bulletin matches a Qualys detection when the detection QID is one of those QIDs and the Knowledge Base CVEs overlap the bulletin CVEs. Qualys severity is taken from the detection, or from the Knowledge Base when the detection has none. The Qualys PATCHABLE flag is shown separately from severity. `--tag` uses the same Host List Detection tag filter as `qualys hosts --tag`.
 
 ### SLA
@@ -477,6 +479,7 @@ Policy files live in `auscert/` beside `config.toml`, or in `--policy-dir`.
 | --- | --- |
 | `--database <FILE>` | Bulletin SQLite store |
 | `--bulletin <ID[,ID...]>` | On `compare` and `sla`: compare only these bulletin IDs |
+| `--refresh` | On `compare` and `sla`: look the selected CVEs up again and replace the cache |
 | `--policy-dir <DIR>` | Folder with `sla.toml` and `outside-policy.toml` |
 | `--interval <INTERVAL>` | On `configure`: set the fetch interval |
 | `--once` | On `agent`: fetch once and exit |
@@ -539,7 +542,7 @@ The rules folder is shown read-only, with a note when built-in examples are in u
 
 ### AusCert screen
 
-Press F3 on the search screen. The list reads the same local bulletin store as `qualys auscert list`, including `QUALYS_AUSCERT_HOME`. It does not fetch the RSS feed and does not call Qualys until Enter. If the store is missing or empty, the status line says to run `qualys auscert fetch`. Columns match `qualys auscert list`, newest parsed published time first. Type to filter by bulletin ID, title or CVE. Enter looks up that bulletin's CVEs in the Knowledge Base, one request per CVE, and lists QID, title, severity and the matched CVE. A CVE with no Knowledge Base match is shown as a note. Enter on a QID lists hosts with status New, Active or Re-Opened. Fixed is excluded. The lookup runs in the background and shows CVEs done out of the total. ESC cancels a running lookup and returns one level: hosts to QIDs, QIDs to the bulletin list, bulletin list to search.
+Press F3 on the search screen. The list reads the same local bulletin store as `qualys auscert list`, including `QUALYS_AUSCERT_HOME`. It does not fetch the RSS feed and does not call Qualys until Enter. If the store is missing or empty, the status line says to run `qualys auscert fetch`. Columns match `qualys auscert list`, newest parsed published time first. Type to filter by bulletin ID, title or CVE. Enter looks up that bulletin's CVEs in the Knowledge Base, one request per CVE, and lists QID, title, severity and the matched CVE. Cached CVEs are reused, and the status line says when those results were saved. A CVE with no Knowledge Base match is shown as a note and is cached too. R on the QID list looks that bulletin's CVEs up again and replaces the cache. Enter on a QID lists hosts with status New, Active or Re-Opened. Fixed is excluded. Host lists are not cached. The lookup runs in the background and shows CVEs done out of the total. ESC cancels a running lookup and returns one level: hosts to QIDs, QIDs to the bulletin list, bulletin list to search. CVEs that finished before a cancel or failure stay in the cache.
 
 ## qualys docs and qualys swagger
 

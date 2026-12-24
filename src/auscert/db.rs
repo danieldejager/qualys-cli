@@ -66,6 +66,11 @@ impl Store {
                 last_seen_at TEXT NOT NULL
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_bulletins_guid ON bulletins(guid);
+            CREATE TABLE IF NOT EXISTS cve_kb_cache (
+                cve TEXT PRIMARY KEY,
+                saved_at TEXT NOT NULL,
+                qids TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS fetch_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 started_at TEXT NOT NULL,
@@ -243,6 +248,32 @@ impl Store {
         Ok(all
             .into_iter()
             .find(|b| b.bulletin_id.eq_ignore_ascii_case(id)))
+    }
+
+    pub fn cve_cache_all(&self) -> Result<Vec<(String, String, String)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT cve, saved_at, qids FROM cve_kb_cache")
+            .map_err(sql)?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(sql)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(sql)?);
+        }
+        Ok(out)
+    }
+
+    pub fn put_cve_cache(&self, cve: &str, saved_at: &str, qids_json: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO cve_kb_cache (cve, saved_at, qids) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(cve) DO UPDATE SET saved_at = excluded.saved_at, qids = excluded.qids",
+                params![cve, saved_at, qids_json],
+            )
+            .map_err(sql)?;
+        Ok(())
     }
 
     pub fn bulletin_count(&self) -> Result<i64, String> {

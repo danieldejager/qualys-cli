@@ -243,10 +243,13 @@ fn auscert_kb_live(
     bulletin_id: &str,
     cves: &[String],
     cancel: &std::sync::atomic::AtomicBool,
+    refresh: bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<AuscertLoaded, String> {
     let config_path = config::default_config_path()?;
     let env = |k: &str| std::env::var(k).ok();
+    let db_path = crate::auscert::gui_database_path()?;
+    let saved_at = crate::auscert::cache_saved_at();
     let (settings, username, password) =
         kb::credentials(profile, &config_path, &env, &KeyringStore)?;
     let kb_fetch = |s: &Settings, u: &str, p: &str, f: &[(&str, &str)]| {
@@ -261,6 +264,9 @@ fn auscert_kb_live(
             bulletin_id,
             cves,
             cancel,
+            db_path: &db_path,
+            refresh,
+            saved_at: &saved_at,
         },
         progress,
     )?;
@@ -421,6 +427,7 @@ pub fn run(args: &Args) -> Result<(), String> {
                 id,
                 bulletin_id,
                 cves,
+                refresh,
             } => {
                 let atx = atx.clone();
                 let profile = args.profile.clone();
@@ -435,6 +442,7 @@ pub fn run(args: &Args) -> Result<(), String> {
                         &bulletin_id,
                         &cves,
                         &cancel,
+                        refresh,
                         &mut progress,
                     );
                     let _ = atx.send(AuscertMsg::Done(id, r));

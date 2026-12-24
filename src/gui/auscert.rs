@@ -6,7 +6,7 @@
 
 use crate::config::Settings;
 use crate::hosts::{self, Collected, Host};
-use crate::kb::{self, Fetcher, Vuln};
+use crate::kb::{self, Fetcher};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One Knowledge Base hit for a bulletin CVE.
@@ -24,6 +24,7 @@ pub struct BulletinLookup {
     pub bulletin_id: String,
     pub rows: Vec<QidRow>,
     pub unmatched: Vec<String>,
+    pub cache_note: Option<String>,
 }
 
 pub fn unmatched_note(unmatched: &[String]) -> Option<String> {
@@ -42,6 +43,9 @@ pub struct BulletinJob<'a> {
     pub bulletin_id: &'a str,
     pub cves: &'a [String],
     pub cancel: &'a AtomicBool,
+    pub db_path: &'a std::path::Path,
+    pub refresh: bool,
+    pub saved_at: &'a str,
 }
 
 /// Look up each CVE separately. `progress(done, total)` runs after each CVE.
@@ -57,8 +61,12 @@ pub fn lookup_bulletin(
     let bulletin_id = job.bulletin_id;
     let cves = job.cves;
     let cancel = job.cancel;
+    let (store, mut cache) = crate::auscert::kbcache::open_cache(job.db_path)?;
     let mut rows = Vec::new();
     let mut unmatched = Vec::new();
+    let mut from_cache = 0usize;
+    let mut looked_up = 0usize;
+    let mut saved_at: Option<String> = None;
     let total = cves.len();
     progress(0, total);
     for (i, raw) in cves.iter().enumerate() {
@@ -73,12 +81,39 @@ pub fn lookup_bulletin(
                 continue;
             }
         };
-        let vulns = kb::cve_vulns(kb_fetch, settings, username, password, &cve)?;
-        if vulns.is_empty() {
+        let (entry, cached) = crate::auscert::kbcache::resolve_cve(
+            &mut cache,
+            &store,
+            kb_fetch,
+            &crate::auscert::kbcache::ResolveJob {
+                db_path: job.db_path,
+                settings,
+                username,
+                password,
+                cve: &cve,
+                refresh: job.refresh,
+                saved_at: job.saved_at,
+            },
+        )?;
+        if cached {
+            from_cache += 1;
+            saved_at = Some(match saved_at {
+                Some(prev) if prev <= entry.saved_at => prev,
+                _ => entry.saved_at.clone(),
+            });
+        } else {
+            looked_up += 1;
+        }
+        if entry.qids.is_empty() {
             unmatched.push(cve.clone());
         }
-        for v in vulns {
-            rows.push(row_from_vuln(&v, &cve));
+        for q in entry.qids {
+            rows.push(QidRow {
+                qid: q.qid,
+                title: q.title,
+                severity: q.severity,
+                cve: cve.clone(),
+            });
         }
         progress(i + 1, total);
     }
@@ -89,16 +124,8 @@ pub fn lookup_bulletin(
         bulletin_id: bulletin_id.to_string(),
         rows,
         unmatched,
+        cache_note: crate::auscert::kbcache::cache_note(from_cache, looked_up, saved_at.as_deref()),
     })
-}
-
-fn row_from_vuln(v: &Vuln, cve: &str) -> QidRow {
-    QidRow {
-        qid: v.qid.clone(),
-        title: v.title.clone(),
-        severity: v.severity.clone(),
-        cve: cve.to_string(),
-    }
 }
 
 /// Hosts with an open detection for `qid`. The request status is
@@ -169,6 +196,21 @@ mod tests {
     thread_local! {
         static SEEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
         static CALLS: Cell<usize> = const { Cell::new(0) };
+        static HOST_CALLS: Cell<usize> = const { Cell::new(0) };
+        static CANCEL: AtomicBool = const { AtomicBool::new(false) };
+    }
+
+    fn det_count(
+        _: &Settings,
+        _: &str,
+        _: &str,
+        _: &[(&str, &str)],
+    ) -> Result<(u16, String), TestError> {
+        HOST_CALLS.with(|c| c.set(c.get() + 1));
+        Ok((
+            200,
+            r#"<?xml version="1.0"?><HOST_LIST_VM_DETECTION_OUTPUT><RESPONSE><HOST_LIST></HOST_LIST></RESPONSE></HOST_LIST_VM_DETECTION_OUTPUT>"#.into(),
+        ))
     }
 
     fn kb_hit(
@@ -197,6 +239,17 @@ mod tests {
         _: &[(&str, &str)],
     ) -> Result<(u16, String), TestError> {
         CALLS.with(|c| c.set(c.get() + 1));
+        Ok((200, KB_HIT.into()))
+    }
+
+    fn kb_then_cancel(
+        _: &Settings,
+        _: &str,
+        _: &str,
+        _: &[(&str, &str)],
+    ) -> Result<(u16, String), TestError> {
+        CALLS.with(|c| c.set(c.get() + 1));
+        CANCEL.with(|c| c.store(true, Ordering::Relaxed));
         Ok((200, KB_HIT.into()))
     }
 
@@ -237,6 +290,8 @@ mod tests {
         let mut marks = Vec::new();
         let cves = ["CVE-2099-0001".into(), "CVE-2099-0002".into()];
         let settings = settings();
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("bulletins.db");
         let got = lookup_bulletin(
             &kb_hit,
             &BulletinJob {
@@ -246,6 +301,9 @@ mod tests {
                 bulletin_id: "ESB-2099.0001",
                 cves: &cves,
                 cancel: &cancel,
+                db_path: &db,
+                refresh: false,
+                saved_at: "2026-12-23T12:00:00Z",
             },
             &mut |done, total| marks.push((done, total)),
         )
@@ -271,6 +329,8 @@ mod tests {
         let cancel = AtomicBool::new(true);
         let cves = ["CVE-2099-0001".into(), "CVE-2099-0002".into()];
         let settings = settings();
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("bulletins.db");
         let err = lookup_bulletin(
             &kb_count,
             &BulletinJob {
@@ -280,12 +340,49 @@ mod tests {
                 bulletin_id: "ESB-2099.0001",
                 cves: &cves,
                 cancel: &cancel,
+                db_path: &db,
+                refresh: false,
+                saved_at: "2026-12-23T12:00:00Z",
             },
             &mut |_, _| {},
         )
         .unwrap_err();
         assert_eq!(err, "Cancelled");
         CALLS.with(|c| assert_eq!(c.get(), 0));
+    }
+
+    #[test]
+    fn cancel_keeps_completed_cve_in_the_cache() {
+        CALLS.with(|c| c.set(0));
+        CANCEL.with(|c| c.store(false, Ordering::Relaxed));
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("bulletins.db");
+        let cves = ["CVE-2099-0001".into(), "CVE-2099-0002".into()];
+        let settings = settings();
+        let err = CANCEL.with(|flag| {
+            lookup_bulletin(
+                &kb_then_cancel,
+                &BulletinJob {
+                    settings: &settings,
+                    username: "alice",
+                    password: "pw",
+                    bulletin_id: "ESB-2099.0001",
+                    cves: &cves,
+                    cancel: flag,
+                    db_path: &db,
+                    refresh: false,
+                    saved_at: "2026-12-23T12:00:00Z",
+                },
+                &mut |_, _| {},
+            )
+            .unwrap_err()
+        });
+        assert_eq!(err, "Cancelled");
+        CALLS.with(|c| assert_eq!(c.get(), 1));
+        crate::auscert::kbcache::forget_memory(&db);
+        let (_store, cache) = crate::auscert::kbcache::open_cache(&db).unwrap();
+        assert!(cache.get("CVE-2099-0001").is_some());
+        assert!(cache.get("CVE-2099-0002").is_none());
     }
 
     fn host(ip: &str, status: &str) -> Host {
@@ -320,6 +417,15 @@ mod tests {
         let kept = open_hosts(hosts, "900001");
         let ips: Vec<_> = kept.iter().map(|h| h.ip.as_str()).collect();
         assert_eq!(ips, ["192.0.2.10", "192.0.2.12", "192.0.2.13"]);
+    }
+
+    #[test]
+    fn host_lists_are_not_cached() {
+        HOST_CALLS.with(|c| c.set(0));
+        let cancel = AtomicBool::new(false);
+        lookup_hosts(&det_count, &settings(), "alice", "pw", 900001, &cancel).unwrap();
+        lookup_hosts(&det_count, &settings(), "alice", "pw", 900001, &cancel).unwrap();
+        HOST_CALLS.with(|c| assert_eq!(c.get(), 2));
     }
 
     #[test]

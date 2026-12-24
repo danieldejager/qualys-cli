@@ -72,6 +72,9 @@ pub struct CompareJob<'a> {
     pub policy: &'a Policy,
     pub as_of_unix: i64,
     pub as_of_text: &'a str,
+    pub db_path: &'a std::path::Path,
+    pub refresh: bool,
+    pub saved_at: &'a str,
 }
 
 pub fn run_compare(job: &CompareJob<'_>) -> Result<CompareResult, String> {
@@ -103,12 +106,27 @@ pub fn run_compare(job: &CompareJob<'_>) -> Result<CompareResult, String> {
         }
     }
 
+    let (store, mut cache) = super::kbcache::open_cache(job.db_path)?;
     let mut cve_qids: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     let mut all_qids: Vec<u64> = Vec::new();
     for cve in &cves {
+        let (entry, _) = super::kbcache::resolve_cve(
+            &mut cache,
+            &store,
+            kb_fetch,
+            &super::kbcache::ResolveJob {
+                db_path: job.db_path,
+                settings,
+                username,
+                password,
+                cve,
+                refresh: job.refresh,
+                saved_at: job.saved_at,
+            },
+        )?;
         let mut mine = Vec::new();
-        for v in kb::cve_vulns(kb_fetch, settings, username, password, cve)? {
-            if let Ok(n) = v.qid.parse::<u64>() {
+        for q in &entry.qids {
+            if let Ok(n) = q.qid.parse::<u64>() {
                 if n > 0 && !mine.contains(&n) {
                     mine.push(n);
                 }

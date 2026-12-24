@@ -637,6 +637,7 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 | `--as-of <DATE>` | Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339 |
 | `--export <csv|json>` | Write the table to a new file: csv or json |
 | `--no-fetch` | Do not fetch. Fails if the bulletin data is not current |
+| `--refresh` | Ignore the CVE cache and look the selected CVEs up again |
 | `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
 | `-v, --verbose` | Print each request URL and form parameters (never credentials) to stderr |
 
@@ -649,6 +650,9 @@ Examples:
   # Compare one bulletin, or several IDs
   qualys auscert compare --bulletin ESB-2099.0001
   qualys auscert compare --bulletin ESB-2099.0001,ESB-2099.0002
+
+  # Look the selected CVEs up again and replace the cache
+  qualys auscert compare --bulletin ESB-2099.0001 --refresh
 
   # Limit Qualys hosts to an asset tag
   qualys auscert compare --tag SITE-A
@@ -682,6 +686,7 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 | `--as-of <DATE>` | Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339 |
 | `--export <csv|json>` | Write the table to a new file: csv or json |
 | `--no-fetch` | Do not fetch. Fails if the bulletin data is not current |
+| `--refresh` | Ignore the CVE cache and look the selected CVEs up again |
 | `--profile <PROFILE>` | Profile name (default: QUALYS_PROFILE or "default") |
 | `-v, --verbose` | Print each request URL and form parameters (never credentials) to stderr |
 
@@ -693,6 +698,9 @@ Examples:
 
   # SLA for one bulletin only
   qualys auscert sla --bulletin ESB-2099.0001
+
+  # Look the selected CVEs up again and replace the cache
+  qualys auscert sla --bulletin ESB-2099.0001 --refresh
 
   # Measure open findings to a chosen as-of date
   qualys auscert sla --as-of 2026-12-23
@@ -784,7 +792,8 @@ terminal of at least 80x24.
 
 F3 opens the AusCert bulletin list from the local store. It does not
 fetch until Enter on a bulletin. Type to filter. ESC goes back one
-level and cancels a running lookup.
+level and cancels a running lookup. R on the QID list refreshes that
+bulletin and replaces the CVE cache.
 
 A findings search is an IP or hostname, findings:<host>,
 findings:tag:Name, findings:tag:all:A,B, or findings:<host> tag:Name.

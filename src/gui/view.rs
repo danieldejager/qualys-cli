@@ -551,6 +551,7 @@ fn key_bar(screen: Screen, choosing_export: bool) -> &'static [(&'static str, &'
         Screen::AuscertQids => &[
             ("UP/DOWN", "Move"),
             ("ENTER", "Hosts"),
+            ("R", "Refresh"),
             ("ESC", "Back"),
             ("Q", "Quit"),
         ],

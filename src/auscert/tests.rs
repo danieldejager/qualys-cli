@@ -653,7 +653,7 @@ fn bulletin_flag_limits_cve_lookups_on_compare_and_sla() {
     sla.unwrap();
     let mut got = take_cve_lookups();
     got.sort();
-    assert_eq!(got, ["CVE-2099-0001", "CVE-2099-0002"]);
+    assert_eq!(got, ["CVE-2099-0002"]);
     let sla_json = String::from_utf8(out).unwrap();
     let sla_doc: serde_json::Value = serde_json::from_str(sla_json.trim()).unwrap();
     crate::jsonschema::check_named("auscert-sla", &sla_doc).unwrap();
@@ -666,13 +666,47 @@ fn bulletin_flag_limits_cve_lookups_on_compare_and_sla() {
     let mut all = take_cve_lookups();
     all.sort();
     all.dedup();
-    assert_eq!(all, ["CVE-2099-0001", "CVE-2099-0002", "CVE-2099-0003"]);
+    assert_eq!(all, ["CVE-2099-0003"]);
 
     let e = run(vec!["ESB-2099.9999".into()], false, false)
         .0
         .unwrap_err();
     assert!(e.contains("unknown bulletin ID 'ESB-2099.9999'"), "{e}");
     assert!(take_cve_lookups().is_empty());
+
+    let refresh = |sla_only: bool| {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut ctx = AuscertCtx {
+            config_path: path.clone(),
+            env: &env,
+            store: &store,
+            det_fetch: &det_fetch,
+            kb_fetch: &kb_track,
+            out: &mut out,
+            err: &mut err,
+            now_unix: now,
+            rss_fetch: Some(&rss_fail),
+        };
+        run_compare(
+            &CompareArgs {
+                common: Common {
+                    database: Some(db.clone()),
+                    policy_dir: Some(policy_dir.clone()),
+                    ..Common::default()
+                },
+                bulletins: vec!["ESB-2099.0001".into()],
+                refresh: true,
+                ..CompareArgs::default()
+            },
+            &mut ctx,
+            sla_only,
+        )
+    };
+    refresh(false).unwrap();
+    assert_eq!(take_cve_lookups(), ["CVE-2099-0001"]);
+    refresh(true).unwrap();
+    assert_eq!(take_cve_lookups(), ["CVE-2099-0001"]);
 }
 
 fn fs_policy(dir: &std::path::Path) {

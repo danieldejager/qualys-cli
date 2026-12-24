@@ -318,6 +318,7 @@ pub enum Action {
         id: u64,
         bulletin_id: String,
         cves: Vec<String>,
+        refresh: bool,
     },
     /// Hosts with an open detection for one QID.
     AuscertHosts {
@@ -727,7 +728,10 @@ impl App {
         self.status_kind = StatusKind::Loading;
         match action {
             Action::AuscertKb {
-                bulletin_id, cves, ..
+                bulletin_id,
+                cves,
+                refresh,
+                ..
             } => {
                 self.auscert_qids.clear();
                 self.auscert_unmatched.clear();
@@ -741,6 +745,7 @@ impl App {
                     id,
                     bulletin_id,
                     cves,
+                    refresh,
                 }
             }
             Action::AuscertHosts { qid, .. } => {
@@ -789,6 +794,12 @@ impl App {
                     ));
                 } else {
                     self.info(format!("{n} QID row(s) for {}", found.bulletin_id));
+                }
+                if let Some(note) = found.cache_note {
+                    self.note = match self.note.take() {
+                        Some(prev) => Some(format!("{prev}  {note}")),
+                        None => Some(note),
+                    };
                 }
             }
             Ok(AuscertLoaded::Hosts {
@@ -855,6 +866,7 @@ impl App {
                     id: 0,
                     bulletin_id: b.bulletin_id,
                     cves: b.cve_names,
+                    refresh: false,
                 })
             }
             KeyCode::Backspace if !self.loading() => {
@@ -882,6 +894,17 @@ impl App {
     fn key_auscert_qids(&mut self, code: KeyCode) -> Action {
         match code {
             KeyCode::Char('q') | KeyCode::Char('Q') => Action::Quit,
+            KeyCode::Char('r') | KeyCode::Char('R') if !self.loading() => {
+                let Some(b) = self.auscert_bulletin.clone() else {
+                    return Action::None;
+                };
+                self.start_auscert(Action::AuscertKb {
+                    id: 0,
+                    bulletin_id: b.bulletin_id,
+                    cves: b.cve_names,
+                    refresh: true,
+                })
+            }
             KeyCode::Esc => {
                 if self.loading() {
                     self.cancel_auscert();
@@ -2107,12 +2130,14 @@ mod tests {
             id,
             bulletin_id,
             cves,
+            refresh,
         } = a.on_key(key(KeyCode::Enter))
         else {
             panic!()
         };
         assert_eq!(bulletin_id, "ESB-2099.0001");
         assert_eq!(cves, ["CVE-2099-0001"]);
+        assert!(!refresh);
         a.on_auscert_loaded(
             id,
             Ok(AuscertLoaded::Qids(BulletinLookup {
@@ -2124,6 +2149,7 @@ mod tests {
                     cve: "CVE-2099-0001".into(),
                 }],
                 unmatched: vec!["CVE-2099-0099".into()],
+                cache_note: None,
             })),
         );
         assert_eq!(a.screen, Screen::AuscertQids);
@@ -2150,6 +2176,40 @@ mod tests {
         assert_eq!(a.screen, Screen::AuscertList);
         a.on_key(key(KeyCode::Esc));
         assert_eq!(a.screen, Screen::Search);
+    }
+
+    #[test]
+    fn auscert_refresh_on_qid_list() {
+        let mut a = App::new();
+        a.open_auscert(Ok(vec![listed(
+            "ESB-2099.0001",
+            "Older bulletin",
+            "CVE-2099-0001",
+            "Tue, 01 Dec 2026 00:00:00 +0000",
+        )]));
+        let Action::AuscertKb { id, .. } = a.on_key(key(KeyCode::Enter)) else {
+            panic!()
+        };
+        a.on_auscert_loaded(
+            id,
+            Ok(AuscertLoaded::Qids(BulletinLookup {
+                bulletin_id: "ESB-2099.0001".into(),
+                rows: vec![QidRow {
+                    qid: "900001".into(),
+                    title: "Synthetic Example".into(),
+                    severity: "4".into(),
+                    cve: "CVE-2099-0001".into(),
+                }],
+                unmatched: vec![],
+                cache_note: Some("1 CVE(s) from cache, saved 2026-12-23T12:00:00Z".into()),
+            })),
+        );
+        assert!(a.note.as_deref().unwrap().contains("from cache"));
+        let Action::AuscertKb { refresh, cves, .. } = a.on_key(key(KeyCode::Char('r'))) else {
+            panic!()
+        };
+        assert!(refresh);
+        assert_eq!(cves, ["CVE-2099-0001"]);
     }
 
     #[test]
@@ -2182,6 +2242,7 @@ mod tests {
                     cve: "CVE-2099-0001".into(),
                 }],
                 unmatched: vec![],
+                cache_note: None,
             })),
         );
         assert_eq!(a.screen, Screen::AuscertList);
