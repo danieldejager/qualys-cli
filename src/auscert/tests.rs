@@ -120,6 +120,66 @@ fn rss_fail(_: &str) -> Result<String, String> {
     Err("RSS download failed: HTTP 503".into())
 }
 
+fn rss_panic(_: &str) -> Result<String, String> {
+    panic!("list and show must not fetch the RSS feed")
+}
+
+fn kb_panic(
+    _: &crate::config::Settings,
+    _: &str,
+    _: &str,
+    _: &[(&str, &str)],
+) -> Result<(u16, String), TestError> {
+    panic!("list and show must not call Qualys")
+}
+
+thread_local! {
+    static CVE_LOOKUPS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn kb_track(
+    s: &crate::config::Settings,
+    u: &str,
+    p: &str,
+    form: &[(&str, &str)],
+) -> Result<(u16, String), TestError> {
+    if let Some((_, cve)) = form.iter().find(|(k, _)| *k == "cve") {
+        CVE_LOOKUPS.with(|seen| seen.borrow_mut().push((*cve).to_string()));
+    }
+    kb_fetch(s, u, p, form)
+}
+
+fn take_cve_lookups() -> Vec<String> {
+    CVE_LOOKUPS.with(|seen| seen.replace(Vec::new()))
+}
+
+const FEED_TWO: &str = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel>
+<item>
+  <title>ESB-2099.0001 Older bulletin</title>
+  <link>https://example.invalid/bulletins/ESB-2099.0001/</link>
+  <guid>https://example.invalid/bulletins/ESB-2099.0001/</guid>
+  <pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate>
+  <description>CVE Names: CVE-2099-0001
+</description>
+</item>
+<item>
+  <title>ESB-2099.0002 Newer bulletin</title>
+  <link>https://example.invalid/bulletins/ESB-2099.0002/</link>
+  <guid>https://example.invalid/bulletins/ESB-2099.0002/</guid>
+  <pubDate>Wed, 23 Dec 2026 00:31:08 +0000</pubDate>
+  <description>CVE Names: CVE-2099-0002
+</description>
+</item>
+<item>
+  <title>ESB-2099.0003 Undated bulletin</title>
+  <link>https://example.invalid/bulletins/ESB-2099.0003/</link>
+  <guid>https://example.invalid/bulletins/ESB-2099.0003/</guid>
+  <description>CVE Names: CVE-2099-0003
+</description>
+</item>
+</channel></rss>"#;
+
 #[test]
 fn stale_store_fetches_once_then_status_succeeds() {
     let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
@@ -437,6 +497,182 @@ fn status_json_matches_schema() {
     let text = String::from_utf8(out).unwrap();
     let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
     crate::jsonschema::check_named("auscert-status", &v).unwrap();
+}
+
+#[test]
+fn list_orders_by_parsed_date_and_makes_no_network_calls() {
+    let fetched = trend::parse_datetime("2026-12-01T00:00:00Z").unwrap();
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("bulletins.db");
+    store_rss_for_test(&db, FEED_TWO, fetched).unwrap();
+    let env = |_: &str| None;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_panic,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        rss_fetch: Some(&rss_panic),
+    };
+    run_list(
+        &ListArgs {
+            database: Some(db),
+            json: true,
+            output: None,
+        },
+        &mut ctx,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    crate::jsonschema::check_named("auscert-list", &v).unwrap();
+    let ids: Vec<&str> = v["bulletins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["bulletin_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["ESB-2099.0002", "ESB-2099.0001", "ESB-2099.0003"]);
+}
+
+#[test]
+fn show_prints_detail_and_unknown_id_fails() {
+    let fetched = trend::parse_datetime("2026-12-01T00:00:00Z").unwrap();
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("bulletins.db");
+    store_rss_for_test(&db, FEED, fetched).unwrap();
+    let env = |_: &str| None;
+    let text = {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut ctx = AuscertCtx {
+            config_path: path.clone(),
+            env: &env,
+            store: &store,
+            det_fetch: &det_fetch,
+            kb_fetch: &kb_panic,
+            out: &mut out,
+            err: &mut err,
+            now_unix: now,
+            rss_fetch: Some(&rss_panic),
+        };
+        run_show(
+            &ShowArgs {
+                database: Some(db.clone()),
+                id: "esb-2099.0001".into(),
+                json: true,
+                output: None,
+            },
+            &mut ctx,
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    crate::jsonschema::check_named("auscert-show", &v).unwrap();
+    assert_eq!(v["bulletin_id"], "ESB-2099.0001");
+    assert_eq!(v["cves"][0], "CVE-2099-0001");
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut ctx = AuscertCtx {
+        config_path: path,
+        env: &env,
+        store: &store,
+        det_fetch: &det_fetch,
+        kb_fetch: &kb_panic,
+        out: &mut out,
+        err: &mut err,
+        now_unix: now,
+        rss_fetch: Some(&rss_panic),
+    };
+    let e = run_show(
+        &ShowArgs {
+            database: Some(db),
+            id: "ESB-2099.9999".into(),
+            json: false,
+            output: None,
+        },
+        &mut ctx,
+    )
+    .unwrap_err();
+    assert!(e.contains("unknown bulletin ID 'ESB-2099.9999'"), "{e}");
+}
+
+#[test]
+fn bulletin_flag_limits_cve_lookups_on_compare_and_sla() {
+    let now = trend::parse_datetime("2026-12-23T12:00:00Z").unwrap();
+    let (dir, path, store) = setup();
+    let db = dir.path().join("bulletins.db");
+    store_rss_for_test(&db, FEED_TWO, now).unwrap();
+    fs_policy(dir.path());
+    let env = |_: &str| None;
+    let policy_dir = dir.path().join("auscert");
+    let run = |bulletins: Vec<String>, json: bool, sla_only: bool| {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut ctx = AuscertCtx {
+            config_path: path.clone(),
+            env: &env,
+            store: &store,
+            det_fetch: &det_fetch,
+            kb_fetch: &kb_track,
+            out: &mut out,
+            err: &mut err,
+            now_unix: now,
+            rss_fetch: Some(&rss_fail),
+        };
+        let result = run_compare(
+            &CompareArgs {
+                common: Common {
+                    database: Some(db.clone()),
+                    policy_dir: Some(policy_dir.clone()),
+                    json,
+                    ..Common::default()
+                },
+                bulletins,
+                ..CompareArgs::default()
+            },
+            &mut ctx,
+            sla_only,
+        );
+        (result, out)
+    };
+
+    let _ = take_cve_lookups();
+    run(vec!["ESB-2099.0001".into()], false, false).0.unwrap();
+    assert_eq!(take_cve_lookups(), ["CVE-2099-0001"]);
+
+    let (sla, out) = run(vec!["ESB-2099.0001,esb-2099.0002".into()], true, true);
+    sla.unwrap();
+    let mut got = take_cve_lookups();
+    got.sort();
+    assert_eq!(got, ["CVE-2099-0001", "CVE-2099-0002"]);
+    let sla_json = String::from_utf8(out).unwrap();
+    let sla_doc: serde_json::Value = serde_json::from_str(sla_json.trim()).unwrap();
+    crate::jsonschema::check_named("auscert-sla", &sla_doc).unwrap();
+    assert_eq!(
+        sla_doc["selected_bulletins"],
+        serde_json::json!(["ESB-2099.0001", "esb-2099.0002"])
+    );
+
+    run(Vec::new(), false, false).0.unwrap();
+    let mut all = take_cve_lookups();
+    all.sort();
+    all.dedup();
+    assert_eq!(all, ["CVE-2099-0001", "CVE-2099-0002", "CVE-2099-0003"]);
+
+    let e = run(vec!["ESB-2099.9999".into()], false, false)
+        .0
+        .unwrap_err();
+    assert!(e.contains("unknown bulletin ID 'ESB-2099.9999'"), "{e}");
+    assert!(take_cve_lookups().is_empty());
 }
 
 fn fs_policy(dir: &std::path::Path) {

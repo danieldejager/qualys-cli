@@ -32,6 +32,8 @@ Stdout is empty. The schema is [error](schema/error.json).
 | `qualys auscert sla --json` | [auscert-sla](schema/auscert-sla.json) |
 | `qualys auscert init-policy --json` | [auscert-init-policy](schema/auscert-init-policy.json) |
 | `qualys auscert configure --json` | [auscert-configure](schema/auscert-configure.json) |
+| `qualys auscert list --json` | [auscert-list](schema/auscert-list.json) |
+| `qualys auscert show --json` | [auscert-show](schema/auscert-show.json) |
 
 `--output FILE` writes that document to the file and leaves stdout empty. It implies `--json`.
 
@@ -446,8 +448,12 @@ Examples:
   # Set the agent fetch interval (default 1 hour)
   qualys auscert configure --interval 1h
 
+  # List stored bulletins, newest first
+  qualys auscert list
+
   # Compare stored bulletins with Qualys assets
   qualys auscert compare
+  qualys auscert compare --bulletin ESB-2099.0001
 
   # Remediation SLA for matched Qualys detections
   qualys auscert sla
@@ -563,6 +569,55 @@ Examples:
   # Use a chosen database
   qualys auscert agent --database /tmp/bulletins.db
 
+## `qualys auscert list`
+
+List stored bulletins, newest first
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+
+### Examples
+
+Examples:
+  # Stored bulletins, newest published date first
+  qualys auscert list
+
+  # JSON list
+  qualys auscert list --json
+
+  # A store outside the default auscert directory
+  qualys auscert list --database /tmp/bulletins.db
+
+## `qualys auscert show`
+
+Show one stored bulletin
+
+Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`) apply to this command.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `id <ID>` | AusCert bulletin ID, for example ESB-2099.0001 Required. |
+| `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
+
+### Examples
+
+Examples:
+  # One stored bulletin, including its CVEs
+  qualys auscert show ESB-2099.0001
+
+  # JSON detail
+  qualys auscert show ESB-2099.0001 --json
+
+  # A store outside the default auscert directory
+  qualys auscert show ESB-2099.0001 --database /tmp/bulletins.db
+
 ## `qualys auscert compare`
 
 Compare AusCert bulletins with Qualys assets
@@ -575,6 +630,7 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 | --- | --- |
 | `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
 | `--policy-dir <DIR>` | Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
+| `--bulletin <ID[,ID...]>` | AusCert bulletin ID (repeatable, comma separated). Default: every stored bulletin |
 | `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated) |
 | `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
 | `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
@@ -589,6 +645,10 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 Examples:
   # Compare stored bulletins with Qualys
   qualys auscert compare
+
+  # Compare one bulletin, or several IDs
+  qualys auscert compare --bulletin ESB-2099.0001
+  qualys auscert compare --bulletin ESB-2099.0001,ESB-2099.0002
 
   # Limit Qualys hosts to an asset tag
   qualys auscert compare --tag SITE-A
@@ -615,6 +675,7 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 | --- | --- |
 | `--database <FILE>` | Bulletin SQLite store (default: auscert/bulletins.db beside config.toml) |
 | `--policy-dir <DIR>` | Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml) |
+| `--bulletin <ID[,ID...]>` | AusCert bulletin ID (repeatable, comma separated). Default: every stored bulletin |
 | `--tag <NAME[,NAME...]>` | Asset tag name (repeatable, comma separated) |
 | `--tag-match <any|all>` | How several --tag names match a host: any (default) or all |
 | `--limit <LIMIT>` | Hosts per page (truncation_limit), 1 to 10000 (default 1000) |
@@ -629,6 +690,9 @@ Global flags (`--json`, `-o` / `--output`, `--banner`, `--no-banner`, `--plain`)
 Examples:
   # SLA for every matched Qualys detection
   qualys auscert sla
+
+  # SLA for one bulletin only
+  qualys auscert sla --bulletin ESB-2099.0001
 
   # Measure open findings to a chosen as-of date
   qualys auscert sla --as-of 2026-12-23

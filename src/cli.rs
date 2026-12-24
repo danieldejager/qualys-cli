@@ -509,8 +509,12 @@ Examples:
   # Set the agent fetch interval (default 1 hour)
   qualys auscert configure --interval 1h
 
+  # List stored bulletins, newest first
+  qualys auscert list
+
   # Compare stored bulletins with Qualys assets
   qualys auscert compare
+  qualys auscert compare --bulletin ESB-2099.0001
 
   # Remediation SLA for matched Qualys detections
   qualys auscert sla
@@ -544,6 +548,10 @@ Examples:
   # Compare stored bulletins with Qualys
   qualys auscert compare
 
+  # Compare one bulletin, or several IDs
+  qualys auscert compare --bulletin ESB-2099.0001
+  qualys auscert compare --bulletin ESB-2099.0001,ESB-2099.0002
+
   # Limit Qualys hosts to an asset tag
   qualys auscert compare --tag SITE-A
 
@@ -556,6 +564,28 @@ Examples:
 
   # Read a fixture store and do not fetch
   qualys auscert compare --database /tmp/bulletins.db --no-fetch";
+
+const AUSCERT_LIST_EXAMPLES: &str = "\
+Examples:
+  # Stored bulletins, newest published date first
+  qualys auscert list
+
+  # JSON list
+  qualys auscert list --json
+
+  # A store outside the default auscert directory
+  qualys auscert list --database /tmp/bulletins.db";
+
+const AUSCERT_SHOW_EXAMPLES: &str = "\
+Examples:
+  # One stored bulletin, including its CVEs
+  qualys auscert show ESB-2099.0001
+
+  # JSON detail
+  qualys auscert show ESB-2099.0001 --json
+
+  # A store outside the default auscert directory
+  qualys auscert show ESB-2099.0001 --database /tmp/bulletins.db";
 
 const AUSCERT_CONFIGURE_EXAMPLES: &str = "\
 Examples:
@@ -594,6 +624,9 @@ const AUSCERT_SLA_EXAMPLES: &str = "\
 Examples:
   # SLA for every matched Qualys detection
   qualys auscert sla
+
+  # SLA for one bulletin only
+  qualys auscert sla --bulletin ESB-2099.0001
 
   # Measure open findings to a chosen as-of date
   qualys auscert sla --as-of 2026-12-23
@@ -896,6 +929,12 @@ enum AuscertSub {
     /// Fetch bulletins on the configured schedule
     #[command(after_long_help = AUSCERT_AGENT_EXAMPLES)]
     Agent(AuscertAgentCmd),
+    /// List stored bulletins, newest first
+    #[command(after_long_help = AUSCERT_LIST_EXAMPLES)]
+    List(AuscertListCmd),
+    /// Show one stored bulletin
+    #[command(after_long_help = AUSCERT_SHOW_EXAMPLES)]
+    Show(AuscertShowCmd),
     /// Compare AusCert bulletins with Qualys assets
     #[command(after_long_help = AUSCERT_COMPARE_EXAMPLES)]
     Compare(AuscertCompareCmd),
@@ -942,6 +981,22 @@ struct AuscertAgentCmd {
 }
 
 #[derive(ClapArgs)]
+struct AuscertListCmd {
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+}
+
+#[derive(ClapArgs)]
+struct AuscertShowCmd {
+    /// AusCert bulletin ID, for example ESB-2099.0001
+    id: String,
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+}
+
+#[derive(ClapArgs)]
 struct AuscertCompareCmd {
     /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
     #[arg(long, value_name = "FILE")]
@@ -949,6 +1004,9 @@ struct AuscertCompareCmd {
     /// Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml)
     #[arg(long, value_name = "DIR")]
     policy_dir: Option<PathBuf>,
+    /// AusCert bulletin ID (repeatable, comma separated). Default: every stored bulletin
+    #[arg(long, value_name = "ID[,ID...]")]
+    bulletin: Vec<String>,
     /// Asset tag name (repeatable, comma separated)
     #[arg(long, value_name = "NAME[,NAME...]")]
     tag: Vec<String>,
@@ -1421,6 +1479,23 @@ fn run_auscert(a: AuscertCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
             },
             &mut ctx,
         ),
+        AuscertSub::List(l) => auscert::run_list(
+            &auscert::ListArgs {
+                database: l.database,
+                json,
+                output: output.clone(),
+            },
+            &mut ctx,
+        ),
+        AuscertSub::Show(s) => auscert::run_show(
+            &auscert::ShowArgs {
+                database: s.database,
+                id: s.id,
+                json,
+                output: output.clone(),
+            },
+            &mut ctx,
+        ),
         AuscertSub::Compare(c) => {
             auscert::run_compare(&compare_args(c, json, output.clone()), &mut ctx, false)
         }
@@ -1459,6 +1534,7 @@ fn compare_args(c: AuscertCompareCmd, json: bool, output: Option<PathBuf>) -> au
         tag_match: c.tag_match,
         limit: c.limit,
         as_of: c.as_of,
+        bulletins: c.bulletin,
     }
 }
 
@@ -1693,6 +1769,8 @@ mod tests {
             AUSCERT_CONFIGURE_EXAMPLES,
             AUSCERT_FETCH_EXAMPLES,
             AUSCERT_AGENT_EXAMPLES,
+            AUSCERT_LIST_EXAMPLES,
+            AUSCERT_SHOW_EXAMPLES,
             AUSCERT_COMPARE_EXAMPLES,
             AUSCERT_SLA_EXAMPLES,
             AUSCERT_INIT_EXAMPLES,

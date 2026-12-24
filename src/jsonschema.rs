@@ -318,6 +318,40 @@ pub struct AuscertConfigureDoc {
 
 #[derive(Serialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
+pub struct AuscertListRowDoc {
+    pub bulletin_id: String,
+    pub published_at: String,
+    pub title: String,
+    pub cvss_max: Option<f64>,
+    pub cve_count: usize,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertListDoc {
+    pub command: String,
+    pub database: String,
+    pub bulletins: Vec<AuscertListRowDoc>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AuscertShowDoc {
+    pub command: String,
+    pub bulletin_id: String,
+    pub title: String,
+    pub published_at: String,
+    pub link: String,
+    pub product: String,
+    pub publisher: String,
+    pub operating_system: String,
+    pub resolution: String,
+    pub cvss_max: Option<f64>,
+    pub cves: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
 pub struct AuscertInitDoc {
     pub command: String,
     pub sla_file: String,
@@ -350,6 +384,7 @@ pub struct AuscertCompareRowDoc {
 pub struct AuscertCompareDoc {
     pub command: String,
     pub database: String,
+    pub selected_bulletins: Vec<String>,
     pub freshness: AuscertFreshDoc,
     pub notes: Vec<String>,
     pub truncated: Option<String>,
@@ -396,6 +431,7 @@ pub struct AuscertPolicyDoc {
 pub struct AuscertSlaDoc {
     pub command: String,
     pub database: String,
+    pub selected_bulletins: Vec<String>,
     pub as_of: String,
     pub freshness: AuscertFreshDoc,
     pub policy: AuscertPolicyDoc,
@@ -419,6 +455,8 @@ pub fn schemas() -> Vec<(&'static str, Value)> {
         ("runbook", schema::<crate::runbook::RunbookDoc>()),
         ("auscert-status", schema::<AuscertStatusDoc>()),
         ("auscert-configure", schema::<AuscertConfigureDoc>()),
+        ("auscert-list", schema::<AuscertListDoc>()),
+        ("auscert-show", schema::<AuscertShowDoc>()),
         ("auscert-compare", schema::<AuscertCompareDoc>()),
         ("auscert-sla", schema::<AuscertSlaDoc>()),
         ("auscert-init-policy", schema::<AuscertInitDoc>()),

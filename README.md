@@ -388,8 +388,12 @@ qualys auscert configure
 qualys auscert fetch
 qualys auscert agent
 qualys auscert status
+qualys auscert list
+qualys auscert show ESB-2099.0001
 qualys auscert compare
+qualys auscert compare --bulletin ESB-2099.0001
 qualys auscert sla
+qualys auscert sla --bulletin ESB-2099.0001
 qualys auscert init-policy
 ```
 
@@ -399,6 +403,8 @@ qualys auscert init-policy
 | `fetch` | Download the public RSS feed once and store the bulletins |
 | `agent` | Fetch now, then again on the configured interval |
 | `status` | Bulletin count and freshness |
+| `list` | Stored bulletins, newest published date first. Local store only |
+| `show` | One stored bulletin, including CVEs, product and link. Local store only |
 | `compare` | Match stored bulletins to Qualys hosts and detections |
 | `sla` | Remediation SLA for each matched Qualys detection on each asset |
 | `init-policy` | Write example `sla.toml` and `outside-policy.toml` for the analyst to edit |
@@ -436,7 +442,13 @@ On macOS the store is `~/Library/Application Support/qualys-cli/auscert/bulletin
 
 When `status`, `compare` or `sla` runs, the store is stale if it has never been fetched successfully, or if the last successful fetch is older than the configured interval. The CLI then fetches once and says so on stderr. If that fetch fails, the command exits 1, reports the real error, and does not present stale bulletin data as current. `--no-fetch` skips the fetch and fails when the data is not current. Qualys credentials are never printed.
 
+### List and show
+
+`qualys auscert list` and `qualys auscert show` read the local store only. They do not fetch the RSS feed and they do not call Qualys. `list` prints bulletin ID, published date, title, CVSS and CVE count, newest parsed date first. Published dates are the RSS text, for example `Wed, 23 Dec 2026 00:31:08 +0000`. A bulletin with a missing or unparseable date is listed last. Equal dates, and undated bulletins, stay in bulletin ID order. `show` needs the bulletin ID. An unknown ID is an error.
+
 ### Matching
+
+`--bulletin` on `compare` and `sla` selects one or more bulletin IDs, repeatable or comma separated. Only those bulletins are compared, so only their CVEs are looked up. Without `--bulletin`, every stored bulletin is compared. An unknown ID is an error that names the ID. Matching is by bulletin ID, not by list position. IDs are matched without regard to case. Stored IDs are the ESB or ASB identifiers from the feed.
 
 Bulletins have CVE names and no host. Each CVE is resolved to QIDs with the Knowledge Base (`cve=`), then Host List Detection is called for those QIDs with status New, Active, Re-Opened and Fixed. A bulletin matches a Qualys detection when the detection QID is one of those QIDs and the Knowledge Base CVEs overlap the bulletin CVEs. Qualys severity is taken from the detection, or from the Knowledge Base when the detection has none. The Qualys PATCHABLE flag is shown separately from severity. `--tag` uses the same Host List Detection tag filter as `qualys hosts --tag`.
 
@@ -464,6 +476,7 @@ Policy files live in `auscert/` beside `config.toml`, or in `--policy-dir`.
 | Flag | Meaning |
 | --- | --- |
 | `--database <FILE>` | Bulletin SQLite store |
+| `--bulletin <ID[,ID...]>` | On `compare` and `sla`: compare only these bulletin IDs |
 | `--policy-dir <DIR>` | Folder with `sla.toml` and `outside-policy.toml` |
 | `--interval <INTERVAL>` | On `configure`: set the fetch interval |
 | `--once` | On `agent`: fetch once and exit |

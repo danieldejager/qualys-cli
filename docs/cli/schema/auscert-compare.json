@@ -147,6 +147,12 @@
       },
       "type": "array"
     },
+    "selected_bulletins": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "truncated": {
       "type": [
         "string",
@@ -159,7 +165,8 @@
     "database",
     "freshness",
     "notes",
-    "rows"
+    "rows",
+    "selected_bulletins"
   ],
   "title": "AuscertCompareDoc",
   "type": "object"

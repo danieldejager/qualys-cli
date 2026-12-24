@@ -75,6 +75,8 @@ fn auscert_subcommand_help_forms() {
         "configure",
         "fetch",
         "agent",
+        "list",
+        "show",
         "compare",
         "sla",
         "init-policy",

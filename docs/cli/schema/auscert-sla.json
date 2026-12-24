@@ -216,6 +216,12 @@
       },
       "type": "array"
     },
+    "selected_bulletins": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "truncated": {
       "type": [
         "string",
@@ -230,7 +236,8 @@
     "freshness",
     "notes",
     "policy",
-    "rows"
+    "rows",
+    "selected_bulletins"
   ],
   "title": "AuscertSlaDoc",
   "type": "object"

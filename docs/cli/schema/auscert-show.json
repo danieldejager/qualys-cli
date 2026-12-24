@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "bulletin_id": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string"
+    },
+    "cves": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "cvss_max": {
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "link": {
+      "type": "string"
+    },
+    "operating_system": {
+      "type": "string"
+    },
+    "product": {
+      "type": "string"
+    },
+    "published_at": {
+      "type": "string"
+    },
+    "publisher": {
+      "type": "string"
+    },
+    "resolution": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "bulletin_id",
+    "command",
+    "cves",
+    "link",
+    "operating_system",
+    "product",
+    "published_at",
+    "publisher",
+    "resolution",
+    "title"
+  ],
+  "title": "AuscertShowDoc",
+  "type": "object"
+}

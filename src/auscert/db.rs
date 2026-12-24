@@ -238,6 +238,13 @@ impl Store {
         Ok(out)
     }
 
+    pub fn bulletin_by_id(&self, id: &str) -> Result<Option<Bulletin>, String> {
+        let all = self.bulletins()?;
+        Ok(all
+            .into_iter()
+            .find(|b| b.bulletin_id.eq_ignore_ascii_case(id)))
+    }
+
     pub fn bulletin_count(&self) -> Result<i64, String> {
         self.conn
             .query_row("SELECT COUNT(*) FROM bulletins", [], |r| r.get(0))

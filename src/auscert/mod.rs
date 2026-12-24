@@ -8,6 +8,7 @@
 
 mod agent;
 mod compare;
+mod dates;
 mod db;
 mod fresh;
 mod paths;
@@ -44,6 +45,23 @@ pub struct CompareArgs {
     pub tag_match: Option<String>,
     pub limit: Option<u32>,
     pub as_of: Option<String>,
+    /// AusCert bulletin IDs. Empty means every stored bulletin.
+    pub bulletins: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ListArgs {
+    pub database: Option<PathBuf>,
+    pub json: bool,
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ShowArgs {
+    pub database: Option<PathBuf>,
+    pub id: String,
+    pub json: bool,
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -190,6 +208,130 @@ pub fn run_agent(args: &AgentArgs, ctx: &mut AuscertCtx) -> Result<(), String> {
     agent::run_loop(&mut hooks)
 }
 
+fn open_store_only(
+    database: Option<&Path>,
+    ctx: &AuscertCtx,
+) -> Result<(PathBuf, db::Store), String> {
+    let db_path = paths::resolve_database(database, &ctx.config_path, ctx.env);
+    if !db_path.is_file() {
+        return Err(format!(
+            "bulletin store not found at {}. Run qualys auscert fetch first.",
+            db_path.display()
+        ));
+    }
+    let store = db::Store::open(&db_path)?;
+    Ok((db_path, store))
+}
+
+fn select_bulletins(
+    bulletins: Vec<db::Bulletin>,
+    ids: &[String],
+) -> Result<Vec<db::Bulletin>, String> {
+    let mut missing = Vec::new();
+    let mut out = Vec::new();
+    for id in ids {
+        match bulletins.iter().find(|b| dates::id_eq(&b.bulletin_id, id)) {
+            Some(b) => out.push(b.clone()),
+            None => missing.push(id.clone()),
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "unknown bulletin ID {}",
+            missing
+                .iter()
+                .map(|id| format!("'{id}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    Ok(out)
+}
+
+pub fn run_list(args: &ListArgs, ctx: &mut AuscertCtx) -> Result<(), String> {
+    let (db_path, store) = open_store_only(args.database.as_deref(), ctx)?;
+    let mut bulletins = store.bulletins()?;
+    dates::sort_newest_first(&mut bulletins);
+    if args.json {
+        let doc = ListDoc {
+            command: "auscert list".into(),
+            database: db_path.display().to_string(),
+            bulletins: bulletins.iter().map(ListRowDoc::from).collect(),
+        };
+        return jsonout::write_json_to(ctx.out, args.output.as_deref(), &doc, "");
+    }
+    if bulletins.is_empty() {
+        writeln!(ctx.out, "No bulletins in the store.").map_err(werr)?;
+        return Ok(());
+    }
+    writeln!(
+        ctx.out,
+        "{:<16} {:<32} {:>6} {:>5}  TITLE",
+        "BULLETIN", "PUBLISHED", "CVSS", "CVES"
+    )
+    .map_err(werr)?;
+    for b in &bulletins {
+        let cvss = b
+            .cvss_max
+            .map(|n| format!("{n:.1}"))
+            .unwrap_or_else(|| "".into());
+        let published = if b.published_at.is_empty() {
+            "(no date)"
+        } else {
+            b.published_at.as_str()
+        };
+        writeln!(
+            ctx.out,
+            "{:<16} {:<32} {:>6} {:>5}  {}",
+            b.bulletin_id,
+            published,
+            cvss,
+            b.cve_names.len(),
+            b.title
+        )
+        .map_err(werr)?;
+    }
+    writeln!(ctx.out, "{} bulletin(s).", bulletins.len()).map_err(werr)?;
+    Ok(())
+}
+
+pub fn run_show(args: &ShowArgs, ctx: &mut AuscertCtx) -> Result<(), String> {
+    let id = args.id.trim();
+    if id.is_empty() {
+        return Err("give an AusCert bulletin ID".into());
+    }
+    let (_db_path, store) = open_store_only(args.database.as_deref(), ctx)?;
+    let Some(b) = store.bulletin_by_id(id)? else {
+        return Err(format!("unknown bulletin ID '{id}'"));
+    };
+    if args.json {
+        let doc = ShowDoc::from(&b);
+        return jsonout::write_json_to(ctx.out, args.output.as_deref(), &doc, "");
+    }
+    writeln!(ctx.out, "Bulletin:   {}", b.bulletin_id).map_err(werr)?;
+    writeln!(ctx.out, "Title:      {}", b.title).map_err(werr)?;
+    writeln!(ctx.out, "Published:  {}", b.published_at).map_err(werr)?;
+    writeln!(ctx.out, "Link:       {}", b.link).map_err(werr)?;
+    writeln!(ctx.out, "Product:    {}", b.product).map_err(werr)?;
+    writeln!(ctx.out, "Publisher:  {}", b.publisher).map_err(werr)?;
+    writeln!(ctx.out, "OS:         {}", b.operating_system).map_err(werr)?;
+    writeln!(ctx.out, "Resolution: {}", b.resolution).map_err(werr)?;
+    writeln!(
+        ctx.out,
+        "CVSS:       {}",
+        b.cvss_max
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "".into())
+    )
+    .map_err(werr)?;
+    if b.cve_names.is_empty() {
+        writeln!(ctx.out, "CVEs:").map_err(werr)?;
+    } else {
+        writeln!(ctx.out, "CVEs:       {}", b.cve_names.join(", ")).map_err(werr)?;
+    }
+    Ok(())
+}
+
 pub fn run_status(args: &Common, ctx: &mut AuscertCtx) -> Result<(), String> {
     let (db_path, report, store) = ensure_ready(args, ctx)?;
     let bulletins = store.bulletin_count()?;
@@ -231,8 +373,12 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
     };
 
     let (db_path, freshness, store) = ensure_ready(&args.common, ctx)?;
-    let bulletins = store.bulletins()?;
+    let mut bulletins = store.bulletins()?;
     drop(store);
+    let selected = dates::parse_bulletin_ids(&args.bulletins)?;
+    if !selected.is_empty() {
+        bulletins = select_bulletins(bulletins, &selected)?;
+    }
 
     let policy_dir =
         paths::resolve_policy_dir(args.common.policy_dir.as_deref(), &ctx.config_path, ctx.env);
@@ -268,6 +414,7 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
             let doc = sla_doc(
                 &db_path,
                 &freshness,
+                &selected,
                 &as_of_text,
                 &policy,
                 &result,
@@ -275,7 +422,13 @@ pub fn run_compare(args: &CompareArgs, ctx: &mut AuscertCtx, sla_only: bool) -> 
             );
             return jsonout::write_json_to(ctx.out, args.common.output.as_deref(), &doc, &password);
         }
-        let doc = compare_doc(&db_path, &freshness, &result, export_path.as_deref());
+        let doc = compare_doc(
+            &db_path,
+            &freshness,
+            &selected,
+            &result,
+            export_path.as_deref(),
+        );
         return jsonout::write_json_to(ctx.out, args.common.output.as_deref(), &doc, &password);
     }
 
@@ -768,9 +921,71 @@ impl From<&compare::MatchRow> for CompareRowDoc {
 }
 
 #[derive(Serialize)]
+struct ListRowDoc {
+    bulletin_id: String,
+    published_at: String,
+    title: String,
+    cvss_max: Option<f64>,
+    cve_count: usize,
+}
+
+impl From<&db::Bulletin> for ListRowDoc {
+    fn from(b: &db::Bulletin) -> Self {
+        Self {
+            bulletin_id: b.bulletin_id.clone(),
+            published_at: b.published_at.clone(),
+            title: b.title.clone(),
+            cvss_max: b.cvss_max,
+            cve_count: b.cve_names.len(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ListDoc {
+    command: String,
+    database: String,
+    bulletins: Vec<ListRowDoc>,
+}
+
+#[derive(Serialize)]
+struct ShowDoc {
+    command: String,
+    bulletin_id: String,
+    title: String,
+    published_at: String,
+    link: String,
+    product: String,
+    publisher: String,
+    operating_system: String,
+    resolution: String,
+    cvss_max: Option<f64>,
+    cves: Vec<String>,
+}
+
+impl From<&db::Bulletin> for ShowDoc {
+    fn from(b: &db::Bulletin) -> Self {
+        Self {
+            command: "auscert show".into(),
+            bulletin_id: b.bulletin_id.clone(),
+            title: b.title.clone(),
+            published_at: b.published_at.clone(),
+            link: b.link.clone(),
+            product: b.product.clone(),
+            publisher: b.publisher.clone(),
+            operating_system: b.operating_system.clone(),
+            resolution: b.resolution.clone(),
+            cvss_max: b.cvss_max,
+            cves: b.cve_names.clone(),
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct CompareDoc {
     command: String,
     database: String,
+    selected_bulletins: Vec<String>,
     freshness: FreshDoc,
     notes: Vec<String>,
     truncated: Option<String>,
@@ -781,12 +996,14 @@ struct CompareDoc {
 fn compare_doc(
     db: &Path,
     freshness: &fresh::FreshnessReport,
+    selected: &[String],
     result: &compare::CompareResult,
     export_path: Option<&Path>,
 ) -> CompareDoc {
     CompareDoc {
         command: "auscert compare".into(),
         database: db.display().to_string(),
+        selected_bulletins: selected.to_vec(),
         freshness: FreshDoc::from(freshness),
         notes: result.notes.clone(),
         truncated: result.truncated.clone(),
@@ -856,6 +1073,7 @@ struct PolicyDoc {
 struct SlaDoc {
     command: String,
     database: String,
+    selected_bulletins: Vec<String>,
     as_of: String,
     freshness: FreshDoc,
     policy: PolicyDoc,
@@ -868,6 +1086,7 @@ struct SlaDoc {
 fn sla_doc(
     db: &Path,
     freshness: &fresh::FreshnessReport,
+    selected: &[String],
     as_of: &str,
     policy: &policy::Policy,
     result: &compare::CompareResult,
@@ -876,6 +1095,7 @@ fn sla_doc(
     SlaDoc {
         command: "auscert sla".into(),
         database: db.display().to_string(),
+        selected_bulletins: selected.to_vec(),
         as_of: as_of.into(),
         freshness: FreshDoc::from(freshness),
         policy: PolicyDoc {
