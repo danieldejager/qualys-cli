@@ -1,6 +1,6 @@
 # qualys-cli
 
-A terminal tool for Qualys. Look up QIDs and CVEs, list affected hosts and open findings, follow severity trends, browse it all in a full-screen terminal UI, and build a patch remediation workbook (Excel) for a site or a set of asset tags.
+A terminal tool for Qualys. Look up QIDs and CVEs, list affected hosts and open findings, follow severity trends, collect and keep AusCert bulletins and compare them with Qualys assets, report remediation SLA, browse it all in a full-screen terminal UI with an AusCert screen, and build a patch remediation workbook (Excel) for a site or a set of asset tags.
 
 Version 1.4.0. Works on Linux x86_64, macOS (Apple Silicon and Intel) and Windows x86_64.
 
@@ -128,6 +128,8 @@ Non-secret settings are in `config.toml` in the config directory (file mode 0600
 - Windows: `%APPDATA%\qualys-cli\config\`
 
 The same directory holds the optional runbook files: `sites.toml` and the `runbook/` rules folder (see [qualys runbook](#qualys-runbook-patch-remediation-workbook)), and an empty `first_run_done` file that records that the picture banner was shown once.
+
+The AusCert bulletin store (`bulletins.db`), the fetch schedule (`config.toml` in that folder) and the policy files live in the `auscert` folder beside `config.toml`. `QUALYS_AUSCERT_HOME` overrides that folder. On macOS the store is `~/Library/Application Support/qualys-cli/auscert/bulletins.db`. See [qualys auscert](#qualys-auscert-auscert-bulletins-and-sla).
 
 The password is stored only in the OS secret store, service `qualys-cli`, account = profile name: macOS Keychain, Linux Secret Service (GNOME Keyring, KWallet and similar), or Windows Credential Manager. If no secret store is available, nothing is written to disk and you supply the password with `QUALYS_PASSWORD`. The password is never written to the config file, never accepted on the command line, and never printed or logged, including in errors, `--verbose` output and JSON.
 
@@ -381,7 +383,9 @@ Requests are sequential. On HTTP 409 or 429 the client reads `X-RateLimit-ToWait
 
 ## qualys auscert: AusCert bulletins and SLA
 
-`qualys auscert` downloads the public AusCert bulletin RSS feed, keeps its own SQLite store, compares those bulletins with Qualys assets, and reports remediation SLA. The feed needs no key and returns the latest items. Each fetch adds new bulletins and keeps ones already stored, so history grows past the latest feed.
+`qualys auscert` downloads the public AusCert bulletin RSS feed, keeps its own SQLite store, compares those bulletins with Qualys assets, and reports remediation SLA. The feed needs no key and returns the latest items. Each fetch adds new bulletins and keeps ones already stored, so history grows past the latest feed. Nothing deletes old bulletins and there is no retention limit, so the store grows over time. `qualys auscert list` and the GUI AusCert screen read the whole store, newest first. Each fetch also adds a fetch-history row, and nothing trims those rows.
+
+A bulletin is stored only if it is still in the feed when a fetch runs. If fetching stops long enough for a bulletin to be published and then drop off the feed before the next fetch, that bulletin is not stored, and a later fetch does not recover it. Stored IDs are the ESB or ASB identifiers from the feed, so ASB bulletins are kept in the same store.
 
 ```
 qualys auscert configure
