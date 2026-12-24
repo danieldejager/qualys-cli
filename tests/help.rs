@@ -50,7 +50,7 @@ fn version_matches_the_crate() {
         out.contains(version),
         "stdout {out:?} does not contain {version}"
     );
-    assert_eq!(version, "1.3.2");
+    assert_eq!(version, "1.4.0");
 }
 
 #[test]
