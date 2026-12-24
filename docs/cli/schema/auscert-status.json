@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "AuscertFreshDoc": {
+      "additionalProperties": false,
+      "properties": {
+        "bulletins_stale": {
+          "type": "boolean"
+        },
+        "fetch_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fetched": {
+          "type": "boolean"
+        },
+        "interval_seconds": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "last_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_fetch_failed": {
+          "type": "boolean"
+        },
+        "last_success_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bulletins_stale",
+        "fetched",
+        "interval_seconds",
+        "last_fetch_failed"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "bulletins": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "command": {
+      "type": "string"
+    },
+    "database": {
+      "type": "string"
+    },
+    "freshness": {
+      "$ref": "#/definitions/AuscertFreshDoc"
+    }
+  },
+  "required": [
+    "bulletins",
+    "command",
+    "database",
+    "freshness"
+  ],
+  "title": "AuscertStatusDoc",
+  "type": "object"
+}

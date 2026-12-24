@@ -1,6 +1,6 @@
 use crate::{
-    banner, config, configure, conntest, docsview, findings, gui, hosts, jsonout, kb, runbook,
-    secrets, trend, uninstall,
+    auscert, banner, config, configure, conntest, docsview, findings, gui, hosts, jsonout, kb,
+    runbook, secrets, trend, uninstall,
 };
 use clap::{Args as ClapArgs, CommandFactory, Parser, Subcommand};
 use std::io::{self, IsTerminal};
@@ -52,7 +52,10 @@ enum Command {
     /// Build a patch remediation workbook (Excel) for a site or asset tags
     #[command(after_long_help = RUNBOOK_EXAMPLES)]
     Runbook(RunbookCmd),
-    /// Full-screen lookup by QID, CVE, IP, hostname or tag
+    /// Compare AusCert alerts with Qualys assets and report remediation SLA
+    #[command(after_long_help = AUSCERT_EXAMPLES)]
+    Auscert(AuscertCmd),
+    /// Full-screen lookup by QID, CVE, IP, hostname or tag, plus AusCert
     #[command(after_long_help = GUI_EXAMPLES)]
     Gui(GuiCmd),
     /// Remove stored credentials, config and cache from this computer
@@ -142,6 +145,12 @@ Examples:
 
   # No picture and no colour. gui refuses this and names kb, hosts and findings
   qualys --plain hosts --qid 6600963
+
+  # Compare AusCert bulletins with Qualys assets
+  qualys auscert compare
+  qualys auscert sla
+  qualys auscert status
+  qualys auscert configure
 
   # Help for any command, either form
   qualys help hosts
@@ -393,12 +402,22 @@ Examples:
   # The screen is not JSON; this exits with a JSON error on stderr
   qualys gui --json
 
+  # Inside the screen, F3 opens stored AusCert bulletins. Enter looks
+  # up one bulletin. This does not fetch the RSS feed.
+
 Keys: UP/DOWN, PGUP/PGDN, HOME/END move; ENTER host detail or finding
 detail; ESC back; / or S new search; E then C exports CSV, E then J
 exports JSON (qid-<QID>-hosts.csv or .json, or findings-<host>.csv,
 never overwrites); C copies the selected IP on a host or findings
 table, and every IP on the host detail screen, through the terminal
-(OSC 52); Q quits. Needs an interactive terminal of at least 80x24.
+(OSC 52); F2 Runbook; F3 AusCert; Q quits. Needs an interactive
+terminal of at least 80x24.
+
+F3 opens the AusCert bulletin list from the local store. It does not
+fetch until Enter on a bulletin. Type to filter. ESC goes back one
+level and cancels a running lookup. R on the QID list refreshes that
+bulletin and replaces the CVE cache. R on the host screen refreshes
+that QID. Host results stay in memory only while the GUI is running.
 
 A findings search is an IP or hostname, findings:<host>,
 findings:tag:Name, findings:tag:all:A,B, or findings:<host> tag:Name.
@@ -491,6 +510,160 @@ Examples:
 
   # Print the path and do not launch a browser
   qualys swagger show --path-only";
+
+const AUSCERT_EXAMPLES: &str = "\
+Examples:
+  # Show the bulletin store and fetch schedule
+  qualys auscert status
+
+  # Set the agent fetch interval (default 1 hour)
+  qualys auscert configure --interval 1h
+
+  # List stored bulletins, newest first
+  qualys auscert list
+
+  # Compare stored bulletins with Qualys assets
+  qualys auscert compare
+  qualys auscert compare --bulletin ESB-2099.0001
+
+  # Remediation SLA for matched Qualys detections
+  qualys auscert sla
+
+  # Fetch the public RSS feed once
+  qualys auscert fetch
+
+  # Run the fetch agent in the foreground
+  qualys auscert agent
+
+  # Write example SLA and outside-policy files for the analyst to edit
+  qualys auscert init-policy
+
+  # Help for a subcommand
+  qualys auscert compare help
+  qualys help auscert sla";
+
+const AUSCERT_STATUS_EXAMPLES: &str = "\
+Examples:
+  # Show bulletin count and freshness
+  qualys auscert status
+
+  # A store outside the default auscert directory
+  qualys auscert status --database /tmp/bulletins.db
+
+  # JSON freshness document
+  qualys auscert status --json";
+
+const AUSCERT_COMPARE_EXAMPLES: &str = "\
+Examples:
+  # Compare stored bulletins with Qualys
+  qualys auscert compare
+
+  # Compare one bulletin, or several IDs
+  qualys auscert compare --bulletin ESB-2099.0001
+  qualys auscert compare --bulletin ESB-2099.0001,ESB-2099.0002
+
+  # Look the selected CVEs up again and replace the cache
+  qualys auscert compare --bulletin ESB-2099.0001 --refresh
+
+  # Limit Qualys hosts to an asset tag
+  qualys auscert compare --tag SITE-A
+
+  # JSON, or write that JSON to a file
+  qualys auscert compare --json
+  qualys auscert compare --output compare.json
+
+  # Also write a CSV table (formula cells are guarded)
+  qualys auscert compare --export csv
+
+  # Read a fixture store and do not fetch
+  qualys auscert compare --database /tmp/bulletins.db --no-fetch";
+
+const AUSCERT_LIST_EXAMPLES: &str = "\
+Examples:
+  # Stored bulletins, newest published date first
+  qualys auscert list
+
+  # JSON list
+  qualys auscert list --json
+
+  # A store outside the default auscert directory
+  qualys auscert list --database /tmp/bulletins.db";
+
+const AUSCERT_SHOW_EXAMPLES: &str = "\
+Examples:
+  # One stored bulletin, including its CVEs
+  qualys auscert show ESB-2099.0001
+
+  # JSON detail
+  qualys auscert show ESB-2099.0001 --json
+
+  # A store outside the default auscert directory
+  qualys auscert show ESB-2099.0001 --database /tmp/bulletins.db";
+
+const AUSCERT_CONFIGURE_EXAMPLES: &str = "\
+Examples:
+  # Show the current schedule (default 1 hour)
+  qualys auscert configure
+
+  # Fetch every hour
+  qualys auscert configure --interval 1h
+
+  # Fetch every 30 minutes
+  qualys auscert configure --interval 30m
+
+  # Settings as JSON
+  qualys auscert configure --json";
+
+const AUSCERT_FETCH_EXAMPLES: &str = "\
+Examples:
+  # Download the public bulletin RSS feed once
+  qualys auscert fetch
+
+  # Store the feed in a chosen database
+  qualys auscert fetch --database /tmp/bulletins.db";
+
+const AUSCERT_AGENT_EXAMPLES: &str = "\
+Examples:
+  # Fetch now, then again on the configured interval
+  qualys auscert agent
+
+  # Fetch once and exit
+  qualys auscert agent --once
+
+  # Use a chosen database
+  qualys auscert agent --database /tmp/bulletins.db";
+
+const AUSCERT_SLA_EXAMPLES: &str = "\
+Examples:
+  # SLA for every matched Qualys detection
+  qualys auscert sla
+
+  # SLA for one bulletin only
+  qualys auscert sla --bulletin ESB-2099.0001
+
+  # Look the selected CVEs up again and replace the cache
+  qualys auscert sla --bulletin ESB-2099.0001 --refresh
+
+  # Measure open findings to a chosen as-of date
+  qualys auscert sla --as-of 2026-12-23
+
+  # JSON or CSV
+  qualys auscert sla --json
+  qualys auscert sla --export csv
+
+  # Policy files in a chosen folder
+  qualys auscert sla --policy-dir /tmp/auscert-policy";
+
+const AUSCERT_INIT_EXAMPLES: &str = "\
+Examples:
+  # Write sla.toml and outside-policy.toml beside config.toml
+  qualys auscert init-policy
+
+  # Replace existing example files
+  qualys auscert init-policy --force
+
+  # Paths as JSON
+  qualys auscert init-policy --json";
 
 const SWAGGER_SHOW_EXAMPLES: &str = "\
 Examples:
@@ -753,6 +926,143 @@ struct KbCmd {
 }
 
 #[derive(ClapArgs)]
+struct AuscertCmd {
+    #[command(subcommand)]
+    command: AuscertSub,
+}
+
+#[derive(Subcommand)]
+enum AuscertSub {
+    /// Show bulletin count and freshness
+    #[command(after_long_help = AUSCERT_STATUS_EXAMPLES)]
+    Status(AuscertStatusCmd),
+    /// Show or set the bulletin fetch schedule
+    #[command(after_long_help = AUSCERT_CONFIGURE_EXAMPLES)]
+    Configure(AuscertConfigureCmd),
+    /// Download the public bulletin RSS feed once
+    #[command(after_long_help = AUSCERT_FETCH_EXAMPLES)]
+    Fetch(AuscertFetchCmd),
+    /// Fetch bulletins on the configured schedule
+    #[command(after_long_help = AUSCERT_AGENT_EXAMPLES)]
+    Agent(AuscertAgentCmd),
+    /// List stored bulletins, newest first
+    #[command(after_long_help = AUSCERT_LIST_EXAMPLES)]
+    List(AuscertListCmd),
+    /// Show one stored bulletin
+    #[command(after_long_help = AUSCERT_SHOW_EXAMPLES)]
+    Show(AuscertShowCmd),
+    /// Compare AusCert bulletins with Qualys assets
+    #[command(after_long_help = AUSCERT_COMPARE_EXAMPLES)]
+    Compare(AuscertCompareCmd),
+    /// Report remediation SLA for matched Qualys detections
+    #[command(after_long_help = AUSCERT_SLA_EXAMPLES)]
+    Sla(AuscertCompareCmd),
+    /// Write example SLA and outside-policy files
+    #[command(name = "init-policy", after_long_help = AUSCERT_INIT_EXAMPLES)]
+    InitPolicy(AuscertInitCmd),
+}
+
+#[derive(ClapArgs)]
+struct AuscertStatusCmd {
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+    /// Do not fetch. Fails if the bulletin data is not current
+    #[arg(long)]
+    no_fetch: bool,
+}
+
+#[derive(ClapArgs)]
+struct AuscertConfigureCmd {
+    /// Fetch interval, for example 1h, 30m or 3600 (default 1h)
+    #[arg(long, value_name = "INTERVAL")]
+    interval: Option<String>,
+}
+
+#[derive(ClapArgs)]
+struct AuscertFetchCmd {
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+}
+
+#[derive(ClapArgs)]
+struct AuscertAgentCmd {
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+    /// Fetch once and exit
+    #[arg(long)]
+    once: bool,
+}
+
+#[derive(ClapArgs)]
+struct AuscertListCmd {
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+}
+
+#[derive(ClapArgs)]
+struct AuscertShowCmd {
+    /// AusCert bulletin ID, for example ESB-2099.0001
+    id: String,
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+}
+
+#[derive(ClapArgs)]
+struct AuscertCompareCmd {
+    /// Bulletin SQLite store (default: auscert/bulletins.db beside config.toml)
+    #[arg(long, value_name = "FILE")]
+    database: Option<PathBuf>,
+    /// Folder with sla.toml and outside-policy.toml (default: auscert/ beside config.toml)
+    #[arg(long, value_name = "DIR")]
+    policy_dir: Option<PathBuf>,
+    /// AusCert bulletin ID (repeatable, comma separated). Default: every stored bulletin
+    #[arg(long, value_name = "ID[,ID...]")]
+    bulletin: Vec<String>,
+    /// Asset tag name (repeatable, comma separated)
+    #[arg(long, value_name = "NAME[,NAME...]")]
+    tag: Vec<String>,
+    /// How several --tag names match a host: any (default) or all
+    #[arg(long, value_name = "any|all")]
+    tag_match: Option<String>,
+    /// Hosts per page (truncation_limit), 1 to 10000 (default 1000)
+    #[arg(long)]
+    limit: Option<u32>,
+    /// Measure open findings to this date (default: now). YYYY-MM-DD or RFC 3339
+    #[arg(long, value_name = "DATE")]
+    as_of: Option<String>,
+    /// Write the table to a new file: csv or json
+    #[arg(long, value_name = "csv|json")]
+    export: Option<String>,
+    /// Do not fetch. Fails if the bulletin data is not current
+    #[arg(long)]
+    no_fetch: bool,
+    /// Ignore the CVE cache and look the selected CVEs up again
+    #[arg(long)]
+    refresh: bool,
+    /// Profile name (default: QUALYS_PROFILE or "default")
+    #[arg(long)]
+    profile: Option<String>,
+    /// Print each request URL and form parameters (never credentials) to stderr
+    #[arg(long, short = 'v')]
+    verbose: bool,
+}
+
+#[derive(ClapArgs)]
+struct AuscertInitCmd {
+    /// Folder for sla.toml and outside-policy.toml (default: auscert/ beside config.toml)
+    #[arg(long, value_name = "DIR")]
+    policy_dir: Option<PathBuf>,
+    /// Replace existing policy files
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(ClapArgs)]
 struct ConfigureCmd {
     /// Profile name (default: QUALYS_PROFILE or "default")
     #[arg(long)]
@@ -914,6 +1224,7 @@ pub fn main() -> ExitCode {
         Command::Hosts(h) => return run_hosts(h, json, output),
         Command::Findings(f) => return run_findings(f, json, output),
         Command::Runbook(r) => return run_runbook(r, json, output),
+        Command::Auscert(a) => return run_auscert(a, json, output),
         Command::Gui(g) => {
             // The picture is drawn inside the screen. gui checks the TTY.
             // --json, --plain, --no-banner and NO_COLOR still hide it, and
@@ -1131,6 +1442,119 @@ fn run_runbook(r: RunbookCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
             Some(m) => usage(json, m),
             None => fail(json, &e),
         },
+    }
+}
+
+fn run_auscert(a: AuscertCmd, json: bool, output: Option<PathBuf>) -> ExitCode {
+    let config_path = match config::default_config_path() {
+        Ok(p) => p,
+        Err(e) => return fail(json, &e),
+    };
+    let env = |key: &str| std::env::var(key).ok();
+    let store = secrets::KeyringStore;
+    let mut out = io::stdout();
+    let mut err = io::stderr();
+    let det = |s: &config::Settings, u: &str, p: &str, form: &[(&str, &str)]| {
+        conntest::post_form_to(&s.url, conntest::DETECTION_PATH, s, u, p, form)
+    };
+    let kb_fetch = |s: &config::Settings, u: &str, p: &str, form: &[(&str, &str)]| {
+        conntest::post_form(&s.url, s, u, p, form)
+    };
+    let mut ctx = auscert::AuscertCtx {
+        config_path,
+        env: &env,
+        store: &store,
+        det_fetch: &det,
+        kb_fetch: &kb_fetch,
+        out: &mut out,
+        err: &mut err,
+        now_unix: trend::now_unix(),
+        rss_fetch: None,
+    };
+    let result = match a.command {
+        AuscertSub::Status(s) => auscert::run_status(
+            &auscert::Common {
+                database: s.database,
+                no_fetch: s.no_fetch,
+                json,
+                output: output.clone(),
+                ..auscert::Common::default()
+            },
+            &mut ctx,
+        ),
+        AuscertSub::Configure(c) => auscert::run_configure(
+            &auscert::ConfigureArgs {
+                interval: c.interval,
+                json,
+                output: output.clone(),
+            },
+            &mut ctx,
+        ),
+        AuscertSub::Fetch(f) => auscert::run_fetch_cmd(f.database.as_deref(), &mut ctx),
+        AuscertSub::Agent(g) => auscert::run_agent(
+            &auscert::AgentArgs {
+                database: g.database,
+                once: g.once,
+            },
+            &mut ctx,
+        ),
+        AuscertSub::List(l) => auscert::run_list(
+            &auscert::ListArgs {
+                database: l.database,
+                json,
+                output: output.clone(),
+            },
+            &mut ctx,
+        ),
+        AuscertSub::Show(s) => auscert::run_show(
+            &auscert::ShowArgs {
+                database: s.database,
+                id: s.id,
+                json,
+                output: output.clone(),
+            },
+            &mut ctx,
+        ),
+        AuscertSub::Compare(c) => {
+            auscert::run_compare(&compare_args(c, json, output.clone()), &mut ctx, false)
+        }
+        AuscertSub::Sla(c) => {
+            auscert::run_compare(&compare_args(c, json, output.clone()), &mut ctx, true)
+        }
+        AuscertSub::InitPolicy(i) => auscert::run_init(
+            &auscert::InitArgs {
+                policy_dir: i.policy_dir,
+                force: i.force,
+                json,
+                output,
+            },
+            &mut ctx,
+        ),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(json, &e),
+    }
+}
+
+fn compare_args(c: AuscertCompareCmd, json: bool, output: Option<PathBuf>) -> auscert::CompareArgs {
+    auscert::CompareArgs {
+        common: auscert::Common {
+            database: c.database,
+            policy_dir: c.policy_dir,
+            no_fetch: c.no_fetch,
+            profile: c.profile,
+            verbose: c.verbose,
+            json,
+            output,
+            export: c.export,
+        },
+        tags: c.tag,
+        tag_match: c.tag_match,
+        limit: c.limit,
+        as_of: c.as_of,
+        bulletins: c.bulletin,
+        refresh: c.refresh,
     }
 }
 
@@ -1360,6 +1784,16 @@ mod tests {
             HOSTS_EXAMPLES,
             FINDINGS_EXAMPLES,
             RUNBOOK_EXAMPLES,
+            AUSCERT_EXAMPLES,
+            AUSCERT_STATUS_EXAMPLES,
+            AUSCERT_CONFIGURE_EXAMPLES,
+            AUSCERT_FETCH_EXAMPLES,
+            AUSCERT_AGENT_EXAMPLES,
+            AUSCERT_LIST_EXAMPLES,
+            AUSCERT_SHOW_EXAMPLES,
+            AUSCERT_COMPARE_EXAMPLES,
+            AUSCERT_SLA_EXAMPLES,
+            AUSCERT_INIT_EXAMPLES,
             GUI_EXAMPLES,
             UNINSTALL_EXAMPLES,
             LOGOUT_EXAMPLES,
