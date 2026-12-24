@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WiX v5 package for qualys-cli.
+  Installs qualys.exe under Program Files\qualys-cli and appends that
+  folder to the machine PATH so `qualys` works in new shells.
+  Build (on Windows, after `dotnet tool install -g wix`):
+
+    wix build -arch x64 -d Version=1.2.1 -d SourceDir=path\to\payload packaging\windows\qualys.wxs -o qualys.msi
+
+  SourceDir must contain qualys.exe, LICENSE and README.md.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="qualys-cli"
+    Manufacturer="danieldejager"
+    Version="$(var.Version)"
+    UpgradeCode="f1649c0d-0262-46e4-8e0a-c0c1fa8c081a"
+    Scope="perMachine"
+    Language="1033"
+    Compressed="yes">
+
+    <SummaryInformation
+      Description="Terminal tool for Qualys QID lookups"
+      Manufacturer="danieldejager" />
+
+    <MajorUpgrade
+      DowngradeErrorMessage="A newer version of qualys-cli is already installed. Remove it first if you need to install this older build." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="qualys-cli">
+        <Component Id="QualysExe" Guid="5072fe3a-58af-4f09-8331-44cb2bc3cf7f">
+          <File
+            Id="QualysExe"
+            Source="$(var.SourceDir)\qualys.exe"
+            KeyPath="yes"
+            Checksum="yes" />
+          <!-- Append the install folder to the system PATH. Permanent="no"
+               removes it on uninstall. Part="Last" keeps other entries first. -->
+          <Environment
+            Id="QualysPath"
+            Name="PATH"
+            Value="[INSTALLFOLDER]"
+            Permanent="no"
+            Part="last"
+            Action="set"
+            System="yes" />
+        </Component>
+        <Component Id="LicenseFile" Guid="*">
+          <File Id="LicenseFile" Source="$(var.SourceDir)\LICENSE" />
+        </Component>
+        <Component Id="ReadmeFile" Guid="*">
+          <File Id="ReadmeFile" Source="$(var.SourceDir)\README.md" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="qualys-cli" Level="1">
+      <ComponentRef Id="QualysExe" />
+      <ComponentRef Id="LicenseFile" />
+      <ComponentRef Id="ReadmeFile" />
+    </Feature>
+  </Package>
+</Wix>

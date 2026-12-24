@@ -1,0 +1,6 @@
+#!/bin/bash
+# Remove any previous qualys / qualys-cli binary from /usr/local/bin so the
+# package install replaces it cleanly (same path or the older name).
+set -euo pipefail
+rm -f /usr/local/bin/qualys /usr/local/bin/qualys-cli
+exit 0

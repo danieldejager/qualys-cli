@@ -33,3 +33,34 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo run --locked --bin gen-docs -- --check
+      - name: Smoke-build the Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --release --locked
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $payload = Join-Path $env:RUNNER_TEMP "msi-payload"
+          New-Item -ItemType Directory -Path $payload -Force | Out-Null
+          Copy-Item "target\release\qualys.exe" "$payload\qualys.exe"
+          Copy-Item LICENSE, README.md $payload
+          dotnet tool install --global wix --version 5.0.2
+          $env:Path = "$env:USERPROFILE\.dotnet\tools;$env:Path"
+          $msi = Join-Path $env:RUNNER_TEMP "qualys-ci.msi"
+          wix build -arch x64 -d "Version=$version" -d "SourceDir=$payload" packaging\windows\qualys.wxs -o $msi
+          if (-not (Test-Path $msi)) { throw "MSI was not written: $msi" }
+          Write-Host "wrote $msi"
+      - name: Smoke-build the macOS installer DMG
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          cargo build --release --locked
+          chmod +x packaging/macos/build-dmg.sh packaging/macos/scripts/preinstall
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          ./packaging/macos/build-dmg.sh target/release/qualys "$version" "$RUNNER_TEMP/qualys-ci.dmg"
+          test -f "$RUNNER_TEMP/qualys-ci.dmg"
+          # Volume name is "qualys-cli <version>", so the mount path contains a space.
+          attach=$(hdiutil attach -nobrowse -readonly "$RUNNER_TEMP/qualys-ci.dmg" | awk -F'\t' '/\/Volumes\//{print $NF; exit}')
+          test -f "$attach/Install qualys-cli.pkg"
+          hdiutil detach "$attach" >/dev/null
+          echo "DMG smoke build ok"
